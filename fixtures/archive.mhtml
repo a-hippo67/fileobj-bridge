@@ -1,0 +1,16 @@
+From: <saved-by-fileobj>
+MIME-Version: 1.0
+Content-Type: multipart/related; boundary="----=_Boundary_B"
+
+------=_Boundary_B
+Content-Location: http://example.com/index.html
+Content-Type: text/html; charset=utf-8
+
+<html><body>归档页</body></html>
+------=_Boundary_B
+Content-Location: http://example.com/pixel.png
+Content-Type: image/png
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==
+------=_Boundary_B--

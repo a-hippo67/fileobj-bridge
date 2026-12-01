@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fileobj-bridge"
+version = "1.0.0"
+description = "任意文件 <-> JSON 对象双向转换：58 种扩展名，诚实分级保真"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["lxml>=4.9"]
+
+[project.optional-dependencies]
+image = ["Pillow>=9.0"]
+gui = ["PySide6>=6.5", "markdown>=3.5"]
+
+[project.scripts]
+fileobj = "fileobj.cli:main"
+jsontool = "jsontool.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["fileobj*", "jsontool*", "qtgui*", "ooxml_bridge*"]
