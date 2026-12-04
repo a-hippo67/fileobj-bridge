@@ -21,7 +21,64 @@ import tempfile
 import tracemalloc
 from typing import Any, Optional
 
-__all__ = ["spill", "unspill", "MemoryWatch", "spilled_temp", "low_mem_roundtrip"]
+__all__ = [
+    "spill", "unspill", "MemoryWatch", "spilled_temp", "low_mem_roundtrip",
+    "set_low_mem", "low_mem_enabled", "low_mem_context",
+    "low_mem_to_json", "low_mem_convert", "stream_copy",
+]
+
+#: 全局低内存开关的环境变量。CLI/GUI 共用，设一次全程生效。
+_FLAG_ENV = "JSONTOOL_LOW_MEM"
+
+
+def set_low_mem(on: bool) -> None:
+    """打开/关闭全局低内存模式（进程内通过环境变量传递，CLI/GUI 通用）。"""
+    os.environ[_FLAG_ENV] = "1" if on else "0"
+
+
+def low_mem_enabled() -> bool:
+    return os.environ.get(_FLAG_ENV, "0") not in ("", "0", "false", "False")
+
+
+def low_mem_context(on: bool = True):
+    """临时切低内存模式，退出恢复原值。"""
+    from contextlib import contextmanager
+
+    @contextmanager
+    def _ctx():
+        old = os.environ.get(_FLAG_ENV)
+        set_low_mem(on)
+        try:
+            yield
+        finally:
+            if old is None:
+                os.environ.pop(_FLAG_ENV, None)
+            else:
+                os.environ[_FLAG_ENV] = old
+
+    return _ctx()
+
+
+def stream_copy(src: str, dst: str, chunk: int = 1024 * 1024) -> int:
+    """定长缓冲拷贝（不读整块）。返回拷贝字节数。"""
+    parent = os.path.dirname(os.path.abspath(dst))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    n = 0
+    with open(src, "rb") as fi, open(dst, "wb") as fo:
+        while True:
+            block = fi.read(chunk)
+            if not block:
+                break
+            fo.write(block)
+            n += len(block)
+    return n
+
+
+def _read_json(path: str):
+    opener = gzip.open if path.endswith(".gz") else open
+    with opener(path, "rt", encoding="utf-8") as fh:
+        return json.load(fh)
 
 
 def spill(obj: Any, path: Optional[str] = None, *, gzip_on: bool = True,
@@ -84,23 +141,80 @@ class MemoryWatch:
         return {"peak_mb": self.peak_mb}
 
 
+def low_mem_to_json(src: str, dst: str, *, depth: int = 3, flat: bool = False,
+                    gzip_on: bool = None, indent: Optional[int] = 2) -> dict:
+    """文件 -> JSON，低内存版：边解析边写盘，阶段边界显式 ``gc``。
+
+    ``gzip_on=None`` 时按 ``dst`` 后缀（``.gz``）自动判定。
+    比直接 ``json.dumps`` 多一次磁盘 IO，但不在内存里攒整块字符串。
+    """
+    from jsontool import open_flow
+    if gzip_on is None:
+        gzip_on = dst.endswith(".gz")
+    with MemoryWatch() as watch:
+        flow = open_flow(src, depth=depth, flat=flat)
+        obj = flow.json()
+        opener = gzip.open if gzip_on else open
+        with opener(dst, "wt", encoding="utf-8", newline="\n") as fh:
+            json.dump(obj, fh, ensure_ascii=False, indent=indent)
+            fh.write("\n")
+        del obj
+        del flow
+        gc.collect()
+    return {"output": dst, "size": os.path.getsize(dst),
+            "source": src, **watch.report()}
+
+
+def low_mem_convert(src_json: str, dst: str, *, group: str = None,
+                    no_net: bool = False) -> dict:
+    """JSON -> 文件，低内存版。
+
+    顺序：读 JSON → spill 压缩落盘 → **释放对象** → unspill 读回 → build →
+    释放。两段之间不保留解析缓冲的冗余引用；峰值内存有数字可查。
+    """
+    from jsontool import sidefile, _find
+    obj = _read_json(src_json)
+    if group:
+        import jsontool
+        ns = getattr(jsontool, group)
+    else:
+        ext = os.path.splitext(dst)[1].lstrip(".").lower()
+        try:
+            ns = _find(ext)
+        except Exception as exc:
+            raise ValueError("不认识扩展名 .%s —— 先跑 `jsontool groups`" % ext) from exc
+    sidefile.set_base_dir(os.path.dirname(os.path.abspath(src_json)))
+    sidefile.set_allow_net(not no_net)
+    with MemoryWatch() as watch:
+        stage = spill(obj, gzip_on=True)
+        del obj
+        gc.collect()
+        obj = unspill(stage)
+        os.remove(stage)
+        flow = ns.tran(obj, dst)
+        rep = flow.done()
+        del obj
+        del flow
+        gc.collect()
+    return {**rep, "source": src_json, **watch.report()}
+
+
 def low_mem_roundtrip(path: str, out: Optional[str] = None, depth: int = 3,
                       gzip_on: bool = True) -> dict:
     """分阶段落盘的往返自证（``--low-mem`` 的核心实现）。
 
     阶段边界显式释放：load → spill(写 json+压缩) → 释放 → unspill(再读 json)
-    → build → 释放 → 字节比对。比常驻版略慢（多一次压缩盘 IO + gc），
+    → build → 释放 → **流式**字节比对（不整块读文件）。比常驻版略慢，
     但对象树与产物不再同时全量常驻。
     """
+    from fileobj.blob import sha256_file, equal_files
     from fileobj.core import build as _build, load as _load
-    from fileobj.blob import sha256
 
     if out is None:
         out = os.path.join(tempfile.gettempdir(),
                            "fileobj-roundtrip-" + os.path.basename(path))
     if os.path.abspath(out) == os.path.abspath(path):
         out = out + ".new"
-    rep_extra: dict = {}
     with MemoryWatch() as watch:
         obj = _load(path, depth=depth)
         claimed = obj.get("lossless")
@@ -114,12 +228,8 @@ def low_mem_roundtrip(path: str, out: Optional[str] = None, depth: int = 3,
         del obj
         gc.collect()
         os.remove(stage)
-        with open(path, "rb") as fh:
-            src = fh.read()
-        with open(out, "rb") as fh:
-            dst = fh.read()
-    rep_extra.update(watch.report())
-    if src == dst:
+        same = equal_files(path, out)
+    if same:
         verdict = "byte-identical"
     elif claimed == "content":
         verdict = "content-level"
@@ -128,12 +238,12 @@ def low_mem_roundtrip(path: str, out: Optional[str] = None, depth: int = 3,
     return {
         "source": path,
         "rebuilt": out,
-        "source_sha256": sha256(src),
-        "rebuilt_sha256": sha256(dst),
-        "byte_identical": src == dst,
+        "source_sha256": sha256_file(path),
+        "rebuilt_sha256": sha256_file(out),
+        "byte_identical": same,
         "claimed_lossless": claimed,
         "verdict": verdict,
         "format": fmt,
         "kind": kind,
-        **rep_extra,
+        **watch.report(),
     }

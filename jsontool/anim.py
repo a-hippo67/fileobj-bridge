@@ -118,7 +118,7 @@ def validate_scene(scene: Dict[str, Any]) -> None:
         seen.add(key)
     for name, a in (scene.get("assets") or {}).items():
         if not isinstance(a, dict) or not (a.get("$media") or a.get("data") or a.get("url")):
-            raise ValueError('assets[%r] 需要 $media/data/url 之一（sidefile 协议）' % name)
+            raise ValueError('assets[%r] 需要外接节点或 data/url（external 协议）' % name)
 
 
 # ---------------------------------------------------------------- 取值与轨道

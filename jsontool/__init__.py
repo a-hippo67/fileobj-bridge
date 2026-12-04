@@ -33,13 +33,14 @@ __all__ = [
     "text", "doc", "mesh", "cellular",
     "Flow", "Namespace", "groups", "open_flow",
     "load", "save", "build", "roundtrip",
-    "sidefile", "spill", "tts", "anim",
+    "sidefile", "external", "spill", "tts", "anim",
     "FileObjError", "BuildError", "UnknownFormat",
     "__version__",
 ]
 
 from .flow import Flow, Namespace  # noqa: E402  (放后面避免循环导入)
-from . import sidefile            # noqa: E402  副文件媒体协议
+from . import sidefile            # noqa: E402  老媒体协议（只读兼容）
+from . import external            # noqa: E402  外接文件协议 v2（path/type/data）
 from . import spill               # noqa: E402  低内存落盘工具
 from . import tts, anim           # noqa: E402  朗读与动画场景（animrender 惰性，因依赖 PIL）
 

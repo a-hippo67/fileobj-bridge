@@ -1,11 +1,7 @@
-"""PySide6 网页门户式文件工作台：view/edit/transform + 文档/图片/3D/MD 工具。
+"""PySide6 文件工作台：三级工具树 + 独立工具窗口。
 
-首页是分组功能卡片（仿网页导航），点击进入对应功能页；每页右上角『返回首页』。
-
-功能分组：
-  图片工具  —— 图片转换 / 图片压缩
-  文档工具  —— json转office / html工具 / md工具
-  查看与其他 —— JSON 工作台 / 文档摘要 / 3D 查看
+首页是三级工具树（分类 → 工具组 → 具体工具），点最末级节点弹出独立窗口显示工具界面。
+工具栏『低内存模式』开关：能写盘就不留内存，牺牲速度换更低峰值（jsontool.spill）。
 
 启动：python -m qtgui  或  python -m jsontool qt
 """
@@ -504,27 +500,11 @@ class JsonWorkbench(QWidget, ReportMixin):
             QMessageBox.warning(self, "转换失败", _err(e))
 
     # ------------------------------------------------------------ 预览
-    _IMG_EXT = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".ico")
-    _TXT_EXT = (".txt", ".md", ".json", ".xml", ".html", ".htm", ".svg",
-                ".tex", ".url", ".reg", ".rtf", ".csv", ".py", ".js")
-
     def _preview_file(self, path: str) -> dict:
-        from PySide6.QtGui import QPixmap
-        ext = os.path.splitext(path)[1].lower()
-        if ext in self._IMG_EXT:
-            self.preview_img.setPixmap(QPixmap(path).scaled(
-                self.preview_img.size(), Qt.KeepAspectRatio,
-                Qt.SmoothTransformation))
-            return {"preview": "image", "path": path}
-        self.preview_img.setPixmap(QPixmap())   # 清掉旧图
-        if ext in self._TXT_EXT:
-            with open(path, "rb") as fh:
-                raw = fh.read(64 * 1024)
-            self.preview_text.setPlainText(raw.decode("utf-8", "replace"))
-            return {"preview": "text", "path": path}
-        self.preview_text.setPlainText(
-            "（%s 无内置预览：可用『用系统软件运行』调起已知软件）" % ext)
-        return {"preview": "none", "path": path}
+        """统一走 filepreview：图像/文本/音频波形/视频首帧/3D/归档/Office/hex。"""
+        from .filepreview import preview_into
+        kind = preview_into(path, self.preview_img, self.preview_text)
+        return {"preview": kind, "path": path}
 
     def on_preview(self):
         """预览当前源文件或最近产物（内置预览）。"""
@@ -1514,14 +1494,263 @@ class AnimStudio(QWidget, ReportMixin):
             self._report(self.report_box, "预览不可用（%s），GIF 已落盘 %s" % (exc, path))
 
 
-class MainWindow(QMainWindow):
+class ImageRestoreTools(QWidget, ReportMixin):
+    """图片还原：data URI / base64 / 外接文件节点 → 真图片文件。"""
+
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("砚 · 文件工作台  (view / edit / transform)")
+        self.box = QPlainTextEdit()
+        self.box.setPlaceholderText(
+            '粘贴 data:image/png;base64,… 或纯 base64，或外接节点 '
+            '{"path":"files/a.png","type":"file","data":"D:/a.png"}')
+        self.box.setFont(QFont("Consolas", 9))
+        self.out = QLineEdit()
+        self.out.setText("restored.png")
+        b1 = QPushButton("选择输出路径")
+        b1.clicked.connect(lambda: self.out.setText(_browse(True, "图片 (*.png *.jpg *.gif *.bmp)") or self.out.text()))
+        b2 = QPushButton("还原图片")
+        b2.clicked.connect(self.on_restore)
+        self.report_box = self._make_report()
+        form = QFormLayout()
+        form.addRow("输出文件", self.out)
+        form.addRow("", b1)
+        form.addRow("", b2)
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel("输入（data URI / base64 / 外接 JSON 节点）："))
+        lay.addWidget(self.box, 1)
+        lay.addLayout(form)
+        lay.addWidget(self.report_box, 1)
+
+    def on_restore(self):
+        def work():
+            text = self.box.toPlainText().strip()
+            if not text:
+                raise ValueError("先粘贴内容")
+            dst = self.out.text().strip() or "restored.png"
+            if text.startswith("{"):
+                import json
+                from jsontool import external
+                node = json.loads(text)
+                if external.is_external(node):
+                    data = external.resolve(node).data
+                else:
+                    raise ValueError("JSON 里没有外接节点（path/type/data）")
+                with open(dst, "wb") as fh:
+                    fh.write(data)
+            else:
+                from .tools import base64_to_image
+                base64_to_image(text, dst)
+            return {"output": dst, "size": os.path.getsize(dst)}
+        self._guard(self.report_box, work)
+
+
+class LongImageTools(QWidget, ReportMixin):
+    """长图工具：竖切成多段，或多图竖向拼回。"""
+
+    def __init__(self):
+        super().__init__()
+        self.mode = QComboBox()
+        self.mode.addItems(["竖切分", "竖向拼接"])
+        self.src = QLineEdit()
+        self.src2 = QPlainTextEdit()   # 拼接模式：每行一个文件
+        self.src2.setPlaceholderText("拼接模式：每行一个图片路径，从上到下")
+        self.count = QSpinBox()
+        self.count.setRange(2, 100)
+        self.count.setValue(4)
+        self.prefix = QLineEdit("slice")
+        b1 = QPushButton("选图片")
+        b1.clicked.connect(self._pick)
+        b2 = QPushButton("执行")
+        b2.clicked.connect(self.on_run)
+        self.report_box = self._make_report()
+        form = QFormLayout()
+        form.addRow("模式", self.mode)
+        form.addRow("图片", self.src)
+        form.addRow("切分段数", self.count)
+        form.addRow("输出前缀", self.prefix)
+        form.addRow("", b1)
+        form.addRow("", b2)
+        lay = QVBoxLayout(self)
+        lay.addLayout(form)
+        lay.addWidget(self.src2, 1)
+        lay.addWidget(self.report_box, 1)
+
+    def _pick(self):
+        if self.mode.currentIndex() == 0:
+            p = _browse(False, "图片 (*.png *.jpg *.jpeg *.bmp *.webp)")
+            if p:
+                self.src.setText(p)
+        else:
+            paths, _ = QFileDialog.getOpenFileNames(
+                self, "选多张图片", "", "图片 (*.png *.jpg *.jpeg *.bmp *.webp)")
+            if paths:
+                self.src2.setPlainText("\n".join(paths))
+                self.src.setText(paths[0])
+
+    def on_run(self):
+        def work():
+            from PIL import Image
+            if self.mode.currentIndex() == 0:
+                src = self.src.text().strip()
+                if not os.path.isfile(src):
+                    raise ValueError("先选一张图片")
+                im = Image.open(src).convert("RGB")
+                n = self.count.value()
+                h = im.height // n
+                folder = os.path.dirname(os.path.abspath(src))
+                prefix = self.prefix.text().strip() or "slice"
+                made = []
+                for i in range(n):
+                    top = i * h
+                    bottom = im.height if i == n - 1 else (i + 1) * h
+                    out = os.path.join(folder, "%s-%02d.png" % (prefix, i + 1))
+                    im.crop((0, top, im.width, bottom)).save(out)
+                    made.append(out)
+                return {"split": len(made), "files": made}
+            paths = [x.strip() for x in self.src2.toPlainText().splitlines() if x.strip()]
+            if len(paths) < 2:
+                raise ValueError("拼接至少需要 2 张图")
+            ims = [Image.open(p).convert("RGB") for p in paths]
+            w = max(i.width for i in ims)
+            total = sum(i.height for i in ims)
+            canvas = Image.new("RGB", (w, total), (255, 255, 255))
+            y = 0
+            for im in ims:
+                canvas.paste(im, (0, y))
+                y += im.height
+            base = self.src.text().strip() or paths[0]
+            out = os.path.splitext(base)[0] + "-joined.png"
+            canvas.save(out)
+            return {"joined": len(ims), "output": out, "size": os.path.getsize(out)}
+        self._guard(self.report_box, work)
+
+
+class FilePreviewTool(QWidget, ReportMixin):
+    """通用文件预览器 + 文本编辑回写。"""
+
+    def __init__(self):
+        super().__init__()
+        from .filepreview import FilePreviewWidget
+        self.preview = FilePreviewWidget()
+        b1 = QPushButton("打开文件")
+        b1.clicked.connect(self.on_open)
+        b2 = QPushButton("在 3D 查看器打开")
+        b2.clicked.connect(self.on_3d)
+        self.path_label = QLabel("未打开文件")
+        bar = QHBoxLayout()
+        bar.addWidget(b1)
+        bar.addWidget(b2)
+        bar.addWidget(self.path_label, 1)
+        self.report_box = self._make_report()
+        lay = QVBoxLayout(self)
+        lay.addLayout(bar)
+        lay.addWidget(self.preview, 1)
+        lay.addWidget(self.report_box, 1)
+
+    def on_open(self):
+        path = _browse(False, "*.*")
+        if not path:
+            return
+        info = self.preview.load(path)
+        self.path_label.setText(path)
+        self._report(self.report_box, "预览 %s（%s）" % (path, info["label"]))
+
+    def on_3d(self):
+        from .viewer3d import Viewer3D
+        from .tools import read_model
+        path = self.path_label.text()
+        if not os.path.isfile(path):
+            QMessageBox.information(self, "提示", "先打开一个 3D 文件")
+            return
+        w = Viewer3D()
+        w.set_mesh(read_model(path))
+        w.fit()
+        w.setWindowTitle(os.path.basename(path))
+        w.show()
+
+
+class ExternalTool(QWidget, ReportMixin):
+    """外接文件装配：JSON 里的 path/type/data 节点 -> 目录或 zip。"""
+
+    def __init__(self):
+        super().__init__()
+        self.src = QLineEdit()
+        self.dst = QLineEdit()
+        self.nonnet = QCheckBox("禁止联网下载 (type=web)")
+        b1 = QPushButton("选 JSON")
+        b1.clicked.connect(lambda: self.src.setText(_browse(False, "JSON (*.json *.gz)") or self.src.text()))
+        b2 = QPushButton("选输出")
+        b2.clicked.connect(lambda: self.dst.setText(_browse(True, "目录 / zip (*.zip)") or self.dst.text()))
+        b3 = QPushButton("装配")
+        b3.clicked.connect(self.on_run)
+        self.report_box = self._make_report()
+        form = QFormLayout()
+        form.addRow("输入 JSON", self.src)
+        form.addRow("", b1)
+        form.addRow("输出目录/zip", self.dst)
+        form.addRow("", b2)
+        form.addRow("", self.nonnet)
+        form.addRow("", b3)
+        lay = QVBoxLayout(self)
+        lay.addLayout(form)
+        lay.addWidget(self.report_box, 1)
+
+    def on_run(self):
+        def work():
+            from jsontool import external
+            src, dst = self.src.text().strip(), self.dst.text().strip()
+            if not os.path.isfile(src) or not dst:
+                raise ValueError("先选输入 JSON 和输出路径")
+            obj = json.loads(_read_text(src))
+            paths = external.export_external(
+                obj, dst, base_dir=os.path.dirname(os.path.abspath(src)),
+                allow_net=not self.nonnet.isChecked())
+            return {"count": len(paths), "paths": paths}
+        self._guard(self.report_box, work)
+
+
+def _read_text(path: str) -> str:
+    if path.endswith(".gz"):
+        import gzip
+        with gzip.open(path, "rt", encoding="utf-8") as fh:
+            return fh.read()
+    with open(path, "r", encoding="utf-8") as fh:
+        return fh.read()
+
+
+class MainWindow(QMainWindow):
+    # key -> (工具类名, 窗口标题)。每次开窗都新建实例，互不干扰。
+    FACTORIES: Dict[str, tuple] = {
+        "image_convert": (ImageTools, "图片转换"),
+        "image_resize": (ImageKit, "缩放尺寸"),
+        "image_compress": (ImageCompressTools, "图片压缩"),
+        "image_restore": (ImageRestoreTools, "图片还原"),
+        "long_image": (LongImageTools, "长图工具"),
+        "image_kit": (ImageKit, "图片百宝箱"),
+        "json": (JsonWorkbench, "JSON 工作台"),
+        "json_to_office": (JsonToOfficeTools, "JSON → Office"),
+        "doc": (DocTools, "Office 摘要"),
+        "html": (HtmlTools, "HTML 工具"),
+        "md": (MdTools, "Markdown 工具"),
+        "encode_kit": (EncodeKit, "编码与加密"),
+        "text_kit": (TextKit, "文本工具"),
+        "model": (ModelTools, "3D 查看与互转"),
+        "model_convert": (ModelTools, "3D 格式互转"),
+        "anim": (AnimStudio, "动画工坊"),
+        "av_preview": (FilePreviewTool, "音频视频预览"),
+        "filepreview": (FilePreviewTool, "通用文件预览器"),
+        "external": (ExternalTool, "外接文件装配"),
+    }
+
+    def __init__(self):
+        super().__init__()
+        from .toolbrowser import ToolBrowser
+        self.setWindowTitle("砚 · 文件工作台  (三级工具树)")
         self.resize(1180, 800)
         self.setStyleSheet(PORTAL_QSS)
+        self.tool_windows: list = []
 
-        # 各功能 widget（保留属性名便于外部/测试访问）
+        # 保留功能 widget 属性名（外部/测试直接访问与驱动）
         self.json_tab = JsonWorkbench()
         self.doc_tab = DocTools()
         self.image_tab = ImageTools()
@@ -1534,24 +1763,28 @@ class MainWindow(QMainWindow):
         self.text_kit_tab = TextKit()
         self.image_kit_tab = ImageKit()
         self.anim_tab = AnimStudio()
-
-        self.pages: Dict[str, ToolPage] = {
-            "json": ToolPage("JSON 工作台", self.json_tab, self.show_home),
-            "doc": ToolPage("文档摘要", self.doc_tab, self.show_home),
-            "image_convert": ToolPage("图片转换", self.image_tab, self.show_home),
-            "image_compress": ToolPage("图片压缩", self.compress_tab, self.show_home),
-            "json_to_office": ToolPage("json转office", self.json2office_tab, self.show_home),
-            "html": ToolPage("html工具", self.html_tab, self.show_home),
-            "md": ToolPage("md工具", self.md_tab, self.show_home),
-            "model": ToolPage("3D 查看", self.model_tab, self.show_home),
-            "encode_kit": ToolPage("编码与加密", self.encode_kit_tab, self.show_home),
-            "text_kit": ToolPage("文本工具", self.text_kit_tab, self.show_home),
-            "image_kit": ToolPage("图片百宝箱", self.image_kit_tab, self.show_home),
-            "anim": ToolPage("动画工坊", self.anim_tab, self.show_home),
+        self.filepreview_tab = FilePreviewTool()
+        self.imagerestore_tab = ImageRestoreTools()
+        self.longimage_tab = LongImageTools()
+        self.external_tab = ExternalTool()
+        _legacy = {
+            "json": self.json_tab, "doc": self.doc_tab,
+            "image_convert": self.image_tab, "image_compress": self.compress_tab,
+            "json_to_office": self.json2office_tab, "html": self.html_tab,
+            "md": self.md_tab, "model": self.model_tab,
+            "encode_kit": self.encode_kit_tab, "text_kit": self.text_kit_tab,
+            "image_kit": self.image_kit_tab, "anim": self.anim_tab,
+            "image_resize": self.image_kit_tab, "model_convert": self.model_tab,
+            "filepreview": self.filepreview_tab, "av_preview": self.filepreview_tab,
+            "image_restore": self.imagerestore_tab, "long_image": self.longimage_tab,
+            "external": self.external_tab,
         }
+        self.pages: Dict[str, ToolPage] = {}
+        for key, (_cls, title) in self.FACTORIES.items():
+            self.pages[key] = ToolPage(title, _legacy[key], self.show_home)
 
         self.stack = QStackedWidget()
-        self.home = HomePage(self.show_page)
+        self.home = ToolBrowser(self.open_tool)
         self.stack.addWidget(self.home)
         for page in self.pages.values():
             self.stack.addWidget(page)
@@ -1559,16 +1792,53 @@ class MainWindow(QMainWindow):
 
         bar = QToolBar("主工具栏")
         self.addToolBar(bar)
-        act = QAction("首页", self)
-        act.triggered.connect(self.show_home)
-        bar.addAction(act)
+        bar.addAction(QAction("首页", self, triggered=self.show_home))
+        self.low_mem_action = QAction("低内存模式", self)
+        self.low_mem_action.setCheckable(True)
+        from jsontool import spill as _spill
+        self.low_mem_action.setChecked(_spill.low_mem_enabled())
+        self.low_mem_action.setToolTip("能写盘就不留内存：牺牲速度换更低峰值（对 CLI/GUI 全部生效）")
+        self.low_mem_action.toggled.connect(self._on_low_mem)
+        bar.addAction(self.low_mem_action)
         about = QAction("关于", self)
         about.triggered.connect(lambda: QMessageBox.about(
-            self, "关于", "砚 · 文件工作台\n基于 fileobj-bridge + ooxml-bridge + jsontool\n"
-                          "PySide6 · 零第三方 GUI 依赖"))
+            self, "关于", "砚 · 文件工作台\n三级工具树：分类 → 工具组 → 具体工具（点击开独立窗口）\n"
+                          "基于 fileobj-bridge + ooxml-bridge + jsontool\nPySide6 · 零第三方 GUI 依赖"))
         bar.addAction(about)
 
+    def _on_low_mem(self, on: bool) -> None:
+        from jsontool import spill as _spill
+        _spill.set_low_mem(on)
+        self.statusBar().showMessage("低内存模式：%s" % ("开（能写盘就不留内存）" if on else "关"))
+
+    def open_tool(self, key: str):
+        """点三级节点：新建独立窗口显示该工具界面。返回新建的窗口。"""
+        spec = self.FACTORIES.get(key)
+        if spec is None:
+            QMessageBox.information(self, "提示", "未知工具：%s" % key)
+            return None
+        from .toolbrowser import ToolWindow, tool_by_key
+        cls, title = spec
+        try:
+            meta = tool_by_key(key)
+            title = meta["label"]
+        except KeyError:
+            pass
+        widget = cls()
+        win = ToolWindow(title, widget, self)
+        self.tool_windows.append(win)
+        win.destroyed.connect(lambda: self._forget(win))
+        win.show()
+        return win
+
+    def _forget(self, win) -> None:
+        try:
+            self.tool_windows.remove(win)
+        except ValueError:
+            pass
+
     def show_page(self, key: str) -> None:
+        """保留旧接口：在嵌入栈里切页（测试/外部驱动用）。"""
         page = self.pages.get(key)
         if page is not None:
             self.stack.setCurrentWidget(page)

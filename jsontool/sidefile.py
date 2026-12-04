@@ -35,9 +35,14 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, List, Optional, Tuple
 
+from . import external as _external
+
+# 供 ooxml_bridge 等下游判断新协议节点（老 $media 仍只读兼容）
+is_external = _external.is_external
+
 __all__ = [
     "KINDS", "MediaRef", "Media", "SidefileError",
-    "is_media", "parse", "load_media", "looks_like_base64",
+    "is_media", "is_external", "parse", "load_media", "looks_like_base64",
     "export_sidecars", "set_base_dir", "set_allow_net", "base_dir_context",
 ]
 
@@ -94,9 +99,13 @@ class Media:
 # ---------------------------------------------------------------- 解析
 
 def is_media(node: Any) -> bool:
-    """节点是否是媒体表达（dict 含 $media，或可识别的简写字符串）。"""
+    """节点是否是媒体表达（新外接节点 / 老 $media / 简写字符串）。
+
+    老 ``$media`` 只读兼容；新节点优先，由 ``parse`` 委托 external 解析。
+    """
     if isinstance(node, dict):
-        return _MEDIA_KEY in node
+        from . import external
+        return _MEDIA_KEY in node or external.is_external(node)
     if isinstance(node, str):
         return _classify_str(node) is not None
     return False
@@ -174,7 +183,14 @@ def load_media(node: Any, base_dir: Optional[str] = None, *,
     """把媒体节点解析成字节。
 
     ``allow_net=None`` 时读全局开关（``set_allow_net``），显式传参可临时覆盖。
+    新协议节点（path/type/data）走 ``jsontool.external``。
     """
+    from . import external
+    if external.is_external(node):
+        ef = external.resolve(node, base_dir=base_dir or _current_base_dir(),
+                              allow_net=_net_allowed(allow_net), timeout=timeout)
+        return Media(data=ef.data, kind=ef.type, source=ef.source,
+                     mime=ef.mime, ext=os.path.splitext(ef.path)[1].lstrip(".") or "bin")
     ref = parse(node, base_dir)
     base_dir = base_dir or _current_base_dir()
     if ref.kind == "url":
@@ -240,8 +256,10 @@ def _pack(data: bytes, ref: MediaRef, cached_path: Optional[str] = None) -> Medi
 def export_sidecars(obj: Any, base_dir: str, *,
                     min_len: int = 512, subdir: Optional[str] = None
                     ) -> Tuple[Any, List[str]]:
-    """遍历 JSON，把内联长 base64 / data URI 替换成 ``$media`` 副文件引用。
+    """遍历 JSON，把内联长 base64 / data URI 换成外接文件节点（新协议）。
 
+    产出 ``{"path": "files/blob-N.ext", "type": "file", "data": "media/blob-N.ext"}``：
+    path 是包内路径，data 是相对 JSON 的副文件路径。老 ``$media`` 只读兼容。
     返回 ``(新对象, [写出的副文件绝对路径...])``。``base_dir`` 是副文件
     根目录（一般是输出 JSON 所在目录）；副文件落在 ``<subdir 或
     <json主名>.media/>`` 下。
@@ -261,6 +279,10 @@ def export_sidecars(obj: Any, base_dir: str, *,
         # 引用必须是相对 base_dir 的路径（副文件在 media/ 子目录里）
         return os.path.relpath(path, base_dir).replace(os.sep, "/")
 
+    def node_for(rel: str) -> dict:
+        return {"path": "files/" + os.path.basename(rel).replace("\\", "/"),
+                "type": "file", "data": rel}
+
     def walk(node: Any) -> Any:
         if isinstance(node, dict):
             return {k: walk(v) for k, v in node.items()}
@@ -271,12 +293,10 @@ def export_sidecars(obj: Any, base_dir: str, *,
                 head, b64 = node.split(",", 1)
                 mime = head[5:].split(";")[0] or None
                 raw = base64.b64decode(re.sub(r"\s+", "", b64))
-                fname = new_file(raw, mime, _ext_of(mime))
-                return {_MEDIA_KEY: fname, "kind": "binary", "mime": mime}
+                return node_for(new_file(raw, mime, _ext_of(mime)))
             if looks_like_base64(node):
                 raw = base64.b64decode(re.sub(r"\s+", "", node))
-                fname = new_file(raw, None, "bin")
-                return {_MEDIA_KEY: fname, "kind": "binary"}
+                return node_for(new_file(raw, None, "bin"))
         return node
 
     out = walk(obj)

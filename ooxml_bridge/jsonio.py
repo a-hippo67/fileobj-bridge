@@ -123,8 +123,8 @@ def package_from_json(data: Dict[str, Any]) -> Package:
             raise JsonSchemaError("part 缺少 name")
         encoding = spec.get("encoding", "xml")
         raw = spec.get("data", "")
-        if isinstance(raw, dict) and "$media" in raw:
-            # $media 副文件引用（本工具 --media 产生，或 jsontool --media 挖出）
+        if isinstance(raw, dict) and ("$media" in raw or sidefile.is_external(raw)):
+            # 外接文件节点（path/type/data）或老 $media 副文件引用
             media = sidefile.load_media(raw)
             blob = media.data
         elif encoding == "base64":

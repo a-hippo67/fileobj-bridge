@@ -391,9 +391,10 @@ class TestSidefile(unittest.TestCase):
         ]}
         out, files = self.sf.export_sidecars(obj, self.d, min_len=64)
         self.assertEqual(len(files), 2)
-        # data URI 节点带 mime，裸 base64 -> bin；引用替换在原字段位置
-        self.assertEqual(out["blocks"][0]["data"]["mime"], "image/png")
-        self.assertIn("$media", out["blocks"][1]["data"])
+        # 新协议：path 是包内路径，type=file，data 指向副文件；不再产出 $media
+        self.assertEqual(out["blocks"][0]["data"]["type"], "file")
+        self.assertTrue(out["blocks"][0]["data"]["path"].startswith("files/blob-1."))
+        self.assertTrue(out["blocks"][1]["data"]["path"].startswith("files/blob-2."))
         # 短字符串不受影响
         obj2 = {"note": "short", "list": [1, "ok"]}
         out2, f2 = self.sf.export_sidecars(obj2, self.d)

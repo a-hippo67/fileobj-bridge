@@ -52,7 +52,9 @@ def cmd_to_json(args) -> int:
     import gc as _gc
     import gzip as _gzip
     from . import spill as _spill
-    low = getattr(args, "low_mem", False)
+    low = getattr(args, "low_mem", False) or _spill.low_mem_enabled()
+    if low:
+        _spill.set_low_mem(True)
     watch = _spill.MemoryWatch() if low else None
     meta_size = None
     fmt = lossless = None
@@ -92,6 +94,15 @@ def cmd_tran(args) -> int:
     import gc as _gc
     from . import sidefile
     from . import spill as _spill
+    low = getattr(args, "low_mem", False) or _spill.low_mem_enabled()
+    if low:
+        _spill.set_low_mem(True)
+        rep = _spill.low_mem_convert(
+            args.input, args.output, group=getattr(args, "group", None),
+            no_net=getattr(args, "no_net", False))
+        _out("已生成 %s（%d 字节）" % (rep["output"], rep["size"]))
+        _out("  低内存: 峰值 %.2f MB（tracemalloc）" % rep.get("peak_mb", 0.0))
+        return 0
     obj = _load_json_file(args.input)
     ns = None
     if args.group:
@@ -103,23 +114,11 @@ def cmd_tran(args) -> int:
     # 副文件基准目录 = 输入 JSON 所在目录；网络媒体默认允许
     sidefile.set_base_dir(os.path.dirname(os.path.abspath(args.input)))
     sidefile.set_allow_net(not getattr(args, "no_net", False))
-    low = getattr(args, "low_mem", False)
-    watch = _spill.MemoryWatch() if low else None
-    with (watch or _nullcontext()):
-        if low:
-            # 写 json 落盘 -> 释放 -> 再读 json，转换期不再持有解析缓冲的冗余引用
-            stage = _spill.spill(obj, gzip_on=True)
-            del obj
-            _gc.collect()
-            obj = _spill.unspill(stage)
-            os.remove(stage)
-        flow = ns.tran(obj, args.output)
-        rep = flow.done()
-        del obj
-        _gc.collect()
+    flow = ns.tran(obj, args.output)
+    rep = flow.done()
+    del obj
+    _gc.collect()
     _out("已生成 %s（%d 字节）" % (rep["output"], rep["size"]))
-    if watch is not None:
-        _out("  低内存: 峰值 %.2f MB（tracemalloc）" % watch.peak_mb)
     return 0
 
 
@@ -131,8 +130,33 @@ def _ns_for_ext(ext: str):
         raise SystemExit("不认识扩展名 .%s —— 先跑 `jsontool groups`" % ext)
 
 
+def cmd_external(args) -> int:
+    import gc as _gc
+    from . import external
+    from . import spill as _spill
+    obj = _load_json_file(args.input)
+    low = getattr(args, "low_mem", False) or _spill.low_mem_enabled()
+    with _spill.MemoryWatch() if low else _nullcontext():
+        if low:
+            stage = _spill.spill(obj, gzip_on=True)
+            del obj
+            _gc.collect()
+            obj = _spill.unspill(stage)
+            os.remove(stage)
+        paths = external.export_external(
+            obj, args.output, base_dir=os.path.dirname(os.path.abspath(args.input)),
+            allow_net=not getattr(args, "no_net", False))
+        del obj
+        _gc.collect()
+    _out("已装配 %d 个外接文件 -> %s" % (len(paths), args.output))
+    for p in paths:
+        _out("  " + p)
+    return 0
+
+
 def cmd_roundtrip(args) -> int:
-    if getattr(args, "low_mem", False):
+    from . import spill as _sp
+    if getattr(args, "low_mem", False) or _sp.low_mem_enabled():
         from .spill import low_mem_roundtrip
         rep = low_mem_roundtrip(args.input)
         _out("%-14s verdict=%-14s byte_identical=%s claimed=%s peak=%.2fMB"
@@ -238,6 +262,8 @@ def cmd_qt(_args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="jsontool", description=__doc__.splitlines()[0])
     ap.add_argument("--version", action="version", version="jsontool " + __version__)
+    ap.add_argument("-M", "--lowmem", action="store_true",
+                    help="全局低内存模式：能写盘就不留内存（所有子命令生效，稍慢）")
     sub = ap.add_subparsers(dest="cmd")
 
     p = sub.add_parser("groups", help="列出命名空间与扩展名")
@@ -266,6 +292,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--low-mem", action="store_true",
                    help="低内存模式：中间 JSON 落盘压缩后释放再转换（稍慢）")
     p.set_defaults(func=cmd_tran)
+
+    p = sub.add_parser("external", help="把 JSON 里的外接文件装配成目录或 zip")
+    p.add_argument("input", help="含 path/type/data 外接节点的 JSON")
+    p.add_argument("-o", "--output", required=True, help="目标目录或 .zip")
+    p.add_argument("--no-net", action="store_true", help="禁止 type=web 下载")
+    p.add_argument("--low-mem", action="store_true",
+                   help="低内存模式：中间 JSON 落盘压缩后释放再装配（稍慢）")
+    p.set_defaults(func=cmd_external)
 
     p = sub.add_parser("roundtrip", help="load -> build -> 比对，报保真级别")
     p.add_argument("input")
@@ -308,6 +342,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    if getattr(args, "lowmem", False):
+        from .spill import set_low_mem
+        set_low_mem(True)
     if not getattr(args, "func", None):
         build_parser().print_help()
         return 1

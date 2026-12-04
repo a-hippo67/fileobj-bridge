@@ -36,20 +36,42 @@ class TestMainWindow(unittest.TestCase):
         cls.win = MainWindow()
 
     def test_tabs(self):
-        """门户首页分组卡片 + 点击卡片切换功能页。"""
+        """三级工具树首页 + 旧栈接口仍可用。"""
         stack = self.win.findChild(QStackedWidget)
         self.assertIsNotNone(stack)
-        # 首页含用户要求的全部功能卡片（含百宝箱三件）
-        self.assertEqual(set(self.win.home.cards), {
-            "image_convert", "image_compress", "json_to_office",
-            "html", "md", "json", "doc", "model",
-            "encode_kit", "text_kit", "image_kit", "anim"})
-        # 点击卡片进入对应功能页，返回首页可用
+        from qtgui.toolbrowser import TOOL_TREE, flatten_tools
+        keys = {x["key"] for x in flatten_tools()}
+        self.assertIn("image_convert", keys)
+        self.assertIn("image_restore", keys)
+        self.assertIn("long_image", keys)
+        self.assertIn("filepreview", keys)
+        self.assertEqual(len(keys), len(flatten_tools()))  # 无重复 key
+        self.assertEqual(self.win.home.tree.topLevelItemCount(), len(TOOL_TREE))
         self.win.show_page("md")
         self.assertIs(self.win.stack.currentWidget(), self.win.pages["md"])
         self.win.show_home()
         self.assertIs(self.win.stack.currentWidget(), self.win.home)
-        self.assertEqual(len(self.win.pages), 12)
+
+    def test_three_level_tree_opens_window(self):
+        """点三级节点 -> 新开独立工具窗口（新实例，不是嵌入栈）。"""
+        win = self.win.open_tool("long_image")
+        self.assertIsNotNone(win)
+        self.assertTrue(win.centralWidget() is not self.win.longimage_tab)
+        self.assertIn(win, self.win.tool_windows)
+        win.close()
+        self.win._forget(win)
+        self.assertNotIn(win, self.win.tool_windows)
+
+    def test_low_mem_switch(self):
+        from jsontool import spill
+        old = spill.low_mem_enabled()
+        try:
+            self.win.low_mem_action.setChecked(True)
+            self.assertTrue(spill.low_mem_enabled())
+            self.win.low_mem_action.setChecked(False)
+            self.assertFalse(spill.low_mem_enabled())
+        finally:
+            spill.set_low_mem(old)
 
     def test_json_workbench_load_docx(self):
         flow = self.win.json_tab.load_path(os.path.join(SAMPLES, "sample.docx"))
@@ -123,7 +145,7 @@ class TestMainWindow(unittest.TestCase):
             self.assertEqual(rebuilt["content"]["text"], src_text)
 
     def test_json_workbench_preview(self):
-        """预览：图像走像素、文本走文字、未知格式给出运行提示。"""
+        """通用预览：图像/文本/视频/音频/3D/二进制各自识别。"""
         tab = self.win.json_tab
         make_fixtures.main()
         self.assertEqual(tab._preview_file(os.path.join(self.FIXTURES, "solid.png"))
@@ -131,8 +153,15 @@ class TestMainWindow(unittest.TestCase):
         self.assertEqual(tab._preview_file(os.path.join(self.FIXTURES, "note.txt"))
                          ["preview"], "text")
         self.assertEqual(tab._preview_file(os.path.join(self.FIXTURES, "clip.mp4"))
-                         ["preview"], "none")
-        self.assertIn("运行", tab.preview_text.toPlainText())
+                         ["preview"], "video")
+        # 深度报告已贯通到 JsonWorkbench 预览页（流元数据来自 ffmpeg）
+        self.assertIn("【流元数据】", tab.preview_text.toPlainText())
+        self.assertEqual(tab._preview_file(os.path.join(self.FIXTURES, "tone.wav"))
+                         ["preview"], "audio")
+        self.assertIn("【逐声道统计】", tab.preview_text.toPlainText())
+        self.assertEqual(tab._preview_file(os.path.join(self.FIXTURES, "mesh.ply"))
+                         ["preview"], "mesh")
+        self.assertIn("【拓扑】", tab.preview_text.toPlainText())
 
     def test_graphview_pure_functions(self):
         """布局与回写纯函数：同输入同输出、路径含列表下标、坏路径抛 KeyError。"""
