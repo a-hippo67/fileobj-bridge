@@ -81,9 +81,34 @@ python -m jsontool tran a.json -o b.docx --low-mem     # 单命令开关
 代码里：`jsontool.spill.set_low_mem(True)`，或 `with spill.low_mem_context(True):`。
 底层是 `spill(obj)` 写 gzip → `del` + gc → `unspill()` 读回 → build；比对走**流式** hash，不整块读文件。
 
-### 2.4 WEB（本轮未实现）
+### 2.4 WEB 与多模式嵌合（已实现）
 
-规划中的 `html + PHP` Web 版、**未实现**，本轮不做。CLI 是底盒，GUI 与 Web 互通的入口留到下一轮。现在请用 CLI / GUI。
+零依赖本地 Web 工作台（Python 标准库 `http.server`，不用装任何额外东西）：
+
+```bash
+python -m jsontool web                    # 默认 http://127.0.0.1:8050/
+python -m jsontool web --port 9000 --root D:/share
+```
+
+浏览器里可以：上传文件 → JSON（可调递归深度）、编辑 JSON 对象、导出任意格式、
+装配外接包、渲染动画、文字朗读、深度预览（与 GUI 同一套 inspect 引擎）。
+
+**多模式嵌合**：CLI / GUI / Web 调用的是**同一个服务门面**（`web/service.py`），
+共享同一个工作区目录（`--root`，默认 `.web-workspace/`，内含 objects/ 与 out/）。
+三种模式对同一对象的操作结果完全一致：
+
+```bash
+python -m jsontool doc put    --root D:/share a.json --name 报告   # CLI 写入
+python -m jsontool doc list   --root D:/share                     # Web/GUI 同样可见
+python -m jsontool doc get    --root D:/share d0001               # 读回（可看到 Web 改过的内容）
+python -m jsontool doc export --root D:/share d0001 --output out.docx
+```
+
+GUI 的「其他工具 → 多模式嵌合 → Web 工作台」面板直接调同一 `Service`（不走 HTTP），
+并可一键启动 Web 服务、打开浏览器。HTTP API 一览：`/api/health`、`/api/groups`、
+`/api/formats`、`/api/docs`、`POST /api/import`、`GET|PUT|DELETE /api/doc/<id>`、
+`POST /api/doc/<id>/export|external|anim|preview`、`POST /api/roundtrip|tts|notes`、
+`GET /api/file/<名>`。
 
 ---
 
@@ -107,6 +132,7 @@ python -m jsontool gui-tk      # 强制老 Tkinter 界面
 3D工具      → 3D查看 / 3D转换（7 格式互转）
 视频音频工具 → 动画工坊 / 音频视频预览
 其他工具    → 文件预览器 / 外接文件装配
+            → 多模式嵌合 → Web 工作台 / 共享区
 ```
 
 点**最末级节点**弹出独立窗口显示具体工具界面，每个窗口是独立实例，可同时开多个。工具栏的「低内存模式」开关与 CLI 的 `-M` 是同一个开关，对两套界面都生效。
@@ -177,6 +203,8 @@ python tests/test_anim.py             # 23 项（动画/MP4）
 python tests/test_qtgui_tools.py      # 40 项（能力层，无需 Qt）
 QT_QPA_PLATFORM=offscreen python tests/test_qtgui_app.py   # 25 项（无头 GUI）
 python tests/test_lowmem_preview.py   # 6 项（低内存 + 预览）
+python tests/test_inspect.py          # 10 项（深度检查引擎）
+python tests/test_web.py              # 10 项（Web 工作台 + 三模式嵌合）
 cd ../ooxml-bridge && python tests/test_bridge.py         # 33 项
 ```
 

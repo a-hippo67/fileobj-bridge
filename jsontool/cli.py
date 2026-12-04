@@ -259,6 +259,50 @@ def cmd_qt(_args) -> int:
     return main()
 
 
+def cmd_web(args) -> int:
+    """启动本地 Web 工作台（CLI/GUI/Web 共用 web.service）。"""
+    from web.server import serve
+    serve(args.host, args.port, args.root)
+    return 0
+
+
+def cmd_doc(args) -> int:
+    """从 CLI 操作共享工作区的对象（与 Web/GUI 互通）。"""
+    from web.service import Service
+    s = Service(args.root)
+    act = args.action
+    if act == "list":
+        rep = s.list()
+        for d in rep["data"].get("docs", []):
+            _out("%s  %-24s %s" % (d["id"], d.get("name", ""), d.get("format") or ""))
+    elif act == "get":
+        rep = s.get(args.id)
+        if rep["ok"]:
+            _out(json.dumps(rep["data"]["object"], ensure_ascii=False, indent=2))
+    elif act == "put":
+        with open(args.input, "r", encoding="utf-8") as fh:
+            obj = json.load(fh)
+        rep = s.put(obj, doc_id=args.id, name=args.name)
+        if rep["ok"]:
+            _out("已写入共享对象 %s" % rep["data"]["id"])
+    elif act == "delete":
+        rep = s.delete(args.id)
+    elif act == "export":
+        rep = s.export(args.id, args.output, group=args.group)
+        if rep["ok"]:
+            _out("已导出 %s（%d 字节）" % (rep["data"]["file"], rep["data"]["bytes"]))
+    elif act == "preview":
+        rep = s.preview_doc(args.id) if args.id else s.preview(args.input)
+        if rep["ok"]:
+            _out(rep["data"]["report"])
+    else:
+        return 2
+    if not rep["ok"]:
+        _out("失败: %s" % rep["error"])
+        return 2
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="jsontool", description=__doc__.splitlines()[0])
     ap.add_argument("--version", action="version", version="jsontool " + __version__)
@@ -337,6 +381,22 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("qt", help="PySide6 网页门户工作台（文档/图片/3D/HTML/MD 工具）")
     p.set_defaults(func=cmd_qt)
+
+    p = sub.add_parser("web", help="启动本地 Web 工作台（零依赖，浏览器打开）")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8050)
+    p.add_argument("--root", help="共享工作区目录（CLI/GUI/Web 共用）")
+    p.set_defaults(func=cmd_web)
+
+    p = sub.add_parser("doc", help="从 CLI 操作共享工作区（与 Web/GUI 互通）")
+    p.add_argument("action", choices=("list", "get", "put", "delete", "export", "preview"))
+    p.add_argument("id", nargs="?", default=None)
+    p.add_argument("--input", help="put 用：JSON 文件；preview 用：任意文件")
+    p.add_argument("--name")
+    p.add_argument("--output", help="export 输出文件名")
+    p.add_argument("-g", "--group", choices=sorted(groups()), help="强制命名空间")
+    p.add_argument("--root", help="共享工作区目录")
+    p.set_defaults(func=cmd_doc)
     return ap
 
 

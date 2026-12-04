@@ -76,6 +76,9 @@ TOOL_TREE: List[Tuple[str, str, List[Tuple[str, List[Tuple[str, str, str]]]]]] =
         ("外接文件", [
             ("external", "外接节点装配", "path/type/data 节点 → 目录或 zip"),
         ]),
+        ("多模式嵌合", [
+            ("webmode", "Web 工作台 / 共享区", "CLI/GUI/Web 共用服务与工作区，浏览器可访问"),
+        ]),
     ]),
 ]
 

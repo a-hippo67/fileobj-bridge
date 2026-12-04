@@ -16,9 +16,9 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QAction, QFont, QTextCursor
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
-    QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
-    QPlainTextEdit, QPushButton, QSpinBox, QSplitter, QStackedWidget, QTabWidget, QToolBar,
-    QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QMainWindow,
+    QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QSplitter, QStackedWidget,
+    QTabWidget, QToolBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from . import tools
@@ -1709,6 +1709,141 @@ class ExternalTool(QWidget, ReportMixin):
         self._guard(self.report_box, work)
 
 
+class WebModeTool(QWidget, ReportMixin):
+    """Web / 多模式嵌合：直接调 web.service，与 CLI、浏览器共用同一工作区。"""
+
+    def __init__(self):
+        super().__init__()
+        from web.service import Service, default_root
+        self.svc = Service()
+        self.root_edit = QLineEdit(default_root())
+        self.doc_list = QListWidget()
+        self.json_edit = QPlainTextEdit()
+        self.json_edit.setFont(QFont("Consolas", 9))
+        self.cur_id = None
+        b_root = QPushButton("应用目录")
+        b_root.clicked.connect(self.on_root)
+        b_refresh = QPushButton("刷新共享对象")
+        b_refresh.clicked.connect(self.refresh)
+        b_new = QPushButton("新建")
+        b_new.clicked.connect(self.on_new)
+        b_save = QPushButton("保存对象")
+        b_save.clicked.connect(self.on_save)
+        b_del = QPushButton("删除")
+        b_del.clicked.connect(self.on_delete)
+        b_export = QPushButton("导出为文件")
+        b_export.clicked.connect(self.on_export)
+        b_preview = QPushButton("深度预览")
+        b_preview.clicked.connect(self.on_preview)
+        b_web = QPushButton("启动 Web 工作台")
+        b_web.clicked.connect(self.on_web)
+        b_open = QPushButton("浏览器打开")
+        b_open.clicked.connect(self.on_open_browser)
+        self.doc_list.itemClicked.connect(self.on_pick)
+        root_row = QHBoxLayout()
+        root_row.addWidget(QLabel("共享目录"))
+        root_row.addWidget(self.root_edit, 1)
+        root_row.addWidget(b_root)
+        btn_row = QHBoxLayout()
+        for b in (b_refresh, b_new, b_save, b_del, b_export, b_preview, b_web, b_open):
+            btn_row.addWidget(b)
+        split = QSplitter(Qt.Horizontal)
+        split.addWidget(self.doc_list)
+        split.addWidget(self.json_edit)
+        split.setStretchFactor(0, 1)
+        split.setStretchFactor(1, 3)
+        self.report_box = self._make_report()
+        lay = QVBoxLayout(self)
+        lay.addLayout(root_row)
+        lay.addLayout(btn_row)
+        lay.addWidget(split, 1)
+        lay.addWidget(self.report_box, 1)
+        self.refresh()
+
+    def on_root(self):
+        from web.service import Service
+        self.svc = Service(self.root_edit.text().strip())
+        self.refresh()
+        self._report(self.report_box, "共享目录: " + self.svc.root)
+
+    def refresh(self):
+        self.doc_list.clear()
+        rep = self.svc.list()
+        if rep["ok"]:
+            for d in rep["data"]["docs"]:
+                self.doc_list.addItem("%s  %s (%s)" % (
+                    d["id"], d.get("name", ""), d.get("format") or d.get("kind") or ""))
+
+    def on_pick(self, item):
+        doc_id = item.text().split()[0]
+        rep = self.svc.get(doc_id)
+        if rep["ok"]:
+            self.cur_id = doc_id
+            self.json_edit.setPlainText(json.dumps(
+                rep["data"]["object"], ensure_ascii=False, indent=2))
+            self._report(self.report_box, "已载入共享对象 " + doc_id)
+
+    def on_new(self):
+        self.cur_id = None
+        self.json_edit.setPlainText(json.dumps(
+            {"kind": "word", "format": "docx", "content": {"blocks": []}},
+            ensure_ascii=False, indent=2))
+
+    def on_save(self):
+        def work():
+            obj = json.loads(self.json_edit.toPlainText())
+            rep = self.svc.put(obj, doc_id=self.cur_id)
+            if not rep["ok"]:
+                raise ValueError(rep["error"])
+            self.cur_id = rep["data"]["id"]
+            self.refresh()
+            return {"id": self.cur_id, "bytes": os.path.getsize(
+                self.svc._doc_path(self.cur_id))}
+        self._guard(self.report_box, work)
+
+    def on_delete(self):
+        if not self.cur_id:
+            return
+        rep = self.svc.delete(self.cur_id)
+        self._report(self.report_box,
+                     "删除 %s: %s" % (self.cur_id, "成功" if rep["ok"] else rep["error"]))
+        self.cur_id = None
+        self.refresh()
+
+    def on_export(self):
+        if not self.cur_id:
+            QMessageBox.information(self, "提示", "先选中共享对象")
+            return
+        name, okd = QInputDialog.getText(self, "导出文件名", "文件名（含扩展名）:",
+                                         text="out-" + self.cur_id + ".docx")
+        if not okd or not name:
+            return
+        rep = self.svc.export(self.cur_id, name)
+        self._report(self.report_box,
+                     "导出: %s" % (rep["data"]["file"] if rep["ok"] else rep["error"]))
+
+    def on_preview(self):
+        if not self.cur_id:
+            QMessageBox.information(self, "提示", "先选中共享对象")
+            return
+        rep = self.svc.preview_doc(self.cur_id)
+        self._report(self.report_box,
+                     rep["data"]["report"] if rep["ok"] else str(rep["error"]))
+
+    def on_web(self):
+        from web.service import default_root
+        import subprocess
+        import sys as _sys
+        subprocess.Popen([_sys.executable, "-m", "jsontool", "web",
+                          "--root", self.svc.root, "--port", "8050"])
+        self._report(self.report_box, "Web 服务已启动: http://127.0.0.1:8050/（共享 %s）"
+                     % self.svc.root)
+
+    def on_open_browser(self):
+        import webbrowser
+        webbrowser.open("http://127.0.0.1:8050/")
+
+
 def _read_text(path: str) -> str:
     if path.endswith(".gz"):
         import gzip
@@ -1740,6 +1875,7 @@ class MainWindow(QMainWindow):
         "av_preview": (FilePreviewTool, "音频视频预览"),
         "filepreview": (FilePreviewTool, "通用文件预览器"),
         "external": (ExternalTool, "外接文件装配"),
+        "webmode": (WebModeTool, "Web / 多模式嵌合"),
     }
 
     def __init__(self):
@@ -1767,6 +1903,7 @@ class MainWindow(QMainWindow):
         self.imagerestore_tab = ImageRestoreTools()
         self.longimage_tab = LongImageTools()
         self.external_tab = ExternalTool()
+        self.webmode_tab = WebModeTool()
         _legacy = {
             "json": self.json_tab, "doc": self.doc_tab,
             "image_convert": self.image_tab, "image_compress": self.compress_tab,
@@ -1778,6 +1915,7 @@ class MainWindow(QMainWindow):
             "filepreview": self.filepreview_tab, "av_preview": self.filepreview_tab,
             "image_restore": self.imagerestore_tab, "long_image": self.longimage_tab,
             "external": self.external_tab,
+            "webmode": self.webmode_tab,
         }
         self.pages: Dict[str, ToolPage] = {}
         for key, (_cls, title) in self.FACTORIES.items():

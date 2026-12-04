@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JSON Bridge · Web 工作台</title>
+<style>
+:root{--bg:#f5f6f8;--panel:#fff;--ink:#222;--line:#dde1e8;--accent:#2b6cb0;--ok:#2f855a;--bad:#c53030}
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 "Microsoft YaHei",Consolas,monospace;background:var(--bg);color:var(--ink)}
+header{background:#1a365d;color:#fff;padding:12px 20px}header h1{margin:0;font-size:18px}
+header .sub{opacity:.7;font-size:12px}
+main{display:grid;grid-template-columns:260px 1fr;gap:14px;padding:14px;max-width:1500px;margin:0 auto}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:12px}
+.card h2{margin:0 0 8px;font-size:14px;color:var(--accent)}
+label{display:block;font-size:12px;margin:6px 0 2px;color:#555}
+input,select,textarea,button{font:inherit}input,select{width:100%;padding:6px;border:1px solid var(--line);border-radius:4px}
+textarea{width:100%;min-height:280px;padding:8px;border:1px solid var(--line);border-radius:4px;font-family:Consolas,monospace;font-size:12px;resize:vertical}
+button{background:var(--accent);color:#fff;border:0;border-radius:4px;padding:7px 11px;cursor:pointer;margin:4px 3px 4px 0}
+button.ghost{background:#edf2f7;color:#333}button:hover{filter:brightness(.92)}
+.row{display:flex;gap:6px;flex-wrap:wrap}.row>*{flex:1;min-width:90px}
+#docs .item{padding:6px;border-bottom:1px solid var(--line);cursor:pointer;font-size:12px}
+#docs .item:hover{background:#edf2f7}#docs .item.active{background:#e2e8f0;font-weight:bold}
+.log{background:#1a202c;color:#cbd5e0;padding:10px;border-radius:4px;min-height:60px;max-height:150px;overflow:auto;white-space:pre-wrap;font-size:12px}
+#report{background:#f7fafc;border:1px solid var(--line);border-radius:4px;padding:10px;max-height:420px;overflow:auto;white-space:pre-wrap;font-size:12px}
+img.vis{max-width:100%;border:1px solid var(--line);border-radius:4px;margin:4px 0;display:block}
+.badge{font-size:11px;padding:2px 6px;border-radius:10px;background:#e2e8f0}.ok{color:var(--ok)}.err{color:var(--bad)}
+a{color:var(--accent)}
+</style>
+</head>
+<body>
+<header><h1>JSON Bridge · Web 工作台</h1><div class="sub">CLI / GUI / Web 共用同一服务门面与共享目录 · 本机运行</div></header>
+<main>
+<aside>
+  <div class="card"><h2>共享文档</h2><div id="docs">载入中…</div><button class="ghost" onclick="loadDocs()">刷新</button></div>
+  <div class="card"><h2>导入文件 → JSON</h2><input type="file" id="file" multiple><label>递归深度 <span id="depthV">3</span></label><input type="range" id="depth" min="1" max="8" value="3" oninput="depthV.textContent=this.value"><label><input type="checkbox" id="flat"> 不递归对象化</label><button onclick="doImport()">导入到共享区</button></div>
+  <div class="card"><h2>深度预览</h2><input type="file" id="pfile"><button onclick="doPreview()">预览此文件</button><button class="ghost" onclick="previewDoc()">预览当前文档</button></div>
+  <div class="card"><h2>其他</h2><button class="ghost" onclick="call('roundtrip',{name:'x'})">健康</button><div id="health" class="badge">—</div></div>
+</aside>
+<section>
+  <div class="card"><h2>JSON 编辑器 <span id="curId" class="badge">未选择</span></h2>
+    <textarea id="json" spellcheck="false">{}</textarea>
+    <div class="row">
+      <button onclick="saveDoc()">保存对象</button>
+      <button class="ghost" onclick="newDoc()">新建</button>
+      <button class="ghost" onclick="delDoc()">删除</button>
+    </div>
+  </div>
+  <div class="card"><h2>导出 / 转换</h2>
+    <div class="row"><input id="outname" placeholder="out.docx"><select id="group"><option value="">自动</option></select></div>
+    <button onclick="doExport()">JSON → 文件</button>
+    <button class="ghost" onclick="doExternal()">装配外接包</button>
+    <button class="ghost" onclick="doAnim()">渲染动画</button>
+    <div id="dl"></div>
+  </div>
+  <div class="card"><h2>报告 / 可视化</h2><div id="report">（空）</div><div id="vis"></div></div>
+  <div class="card"><h2>日志</h2><div id="log" class="log"></div></div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id), api='/api/';
+let curId=null;
+function log(s){$('log').textContent+=s+'\n';$('log').scrollTop=$('log').scrollHeight}
+async function call(path,opts={}){
+  try{const r=await fetch(api+path,opts), j=await r.json();
+    if(!j.ok) log('✗ '+(j.error||'失败')); else log('✓ '+path);
+    return j;}catch(e){log('✗ '+e);return{ok:false,error:String(e)}}
+}
+function showDoc(id,obj){curId=id;$('curId').textContent=id||'新对象';$('json').value=JSON.stringify(obj,null,2);
+  $('outname').value=id?'out-'+id+'.docx':'out.docx'; renderDocsActive()}
+async function loadDocs(){const r=await call('docs'); if(!r.ok)return;
+  const ds=r.data.docs; $('docs').innerHTML=ds.length?ds.map(d=>
+    `<div class="item ${d.id===curId?'active':''}" onclick="openDoc('${d.id}')">${d.id} · ${d.name||''} <span class="badge">${d.format||d.kind||''}</span></div>`).join(''):'（空）'}
+function renderDocsActive(){[...$('docs').children].forEach(e=>e.classList.toggle('active',e.textContent.startsWith(curId||'@@')))}
+async function openDoc(id){const r=await call('doc/'+id); if(r.ok)showDoc(id,r.data.object)}
+async function doImport(){const f=$('file').files[0]; if(!f){log('先选文件');return}
+  const buf=await f.arrayBuffer(); const r=await call('import?name='+encodeURIComponent(f.name)+'&depth='+$('depth').value+($('flat').checked?'&flat=1':''),
+    {method:'POST',headers:{'Content-Type':'application/octet-stream'},body:buf});
+  if(r.ok){showDoc(r.data.id,r.data.object);loadDocs();log('kind='+r.data.kind+' format='+r.data.format+' lossless='+r.data.lossless)}}
+async function saveDoc(){let obj;try{obj=JSON.parse($('json').value)}catch(e){log('JSON 语法错误: '+e);return}
+  const r=await call('put',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:curId,object:obj})});
+  if(r.ok){curId=r.data.id;loadDocs();showDoc(curId,obj)}}
+async function newDoc(){showDoc(null,{kind:'word',format:'docx',content:{blocks:[]}})}
+async function delDoc(){if(!curId){log('没有选中文档');return}const r=await call('doc/'+curId,{method:'DELETE'});if(r.ok){curId=null;loadDocs();newDoc()}}
+function addDownload(file){const a=document.createElement('a');a.href='/api/file/'+encodeURIComponent(file);a.textContent='下载 '+file;a.className='badge';$('dl').appendChild(a)}
+async function doExport(){if(!curId){log('先保存对象');return}const r=await call('doc/'+curId+'/export?file='+encodeURIComponent($('outname').value)+'&group='+encodeURIComponent($('group').value),{method:'POST'});
+  if(r.ok){addDownload(r.data.file);log(r.data.bytes+' 字节')}}
+async function doExternal(){if(!curId){log('先保存对象');return}const r=await call('doc/'+curId+'/external?target=bundle-'+curId+'.zip',{method:'POST'});if(r.ok)addDownload(r.data.file)}
+async function doAnim(){if(!curId){log('先保存场景对象');return}const r=await call('doc/'+curId+'/anim?fmt=both',{method:'POST'});if(r.ok){(r.data.files||[]).forEach(addDownload)}}
+function showReport(r){$('report').textContent='【'+r.data.label+'】'+r.data.summary+'\n\n'+r.data.report;
+  $('vis').innerHTML=(r.data.images||[]).map(i=>`<div>${i.title}</div><img class="vis" src="data:image/png;base64,${i.png_base64}">`).join('')}
+async function doPreview(){const f=$('pfile').files[0];if(!f){log('先选文件');return}const buf=await f.arrayBuffer();
+  const r=await call('preview?name='+encodeURIComponent(f.name),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:buf});if(r.ok)showReport(r)}
+async function previewDoc(){if(!curId){log('先选中文档');return}const r=await call('doc/'+curId+'/preview');if(r.ok)showReport(r)}
+async function boot(){const h=await call('health');if(h.ok)$('health').textContent=h.data.docs+' 文档';
+  const g=await call('groups');if(g.ok)for(const[n,exts]of Object.entries(g.data.groups)){const o=document.createElement('option');o.value=n;o.textContent=n+' ('+exts.length+')';$('group').appendChild(o)}
+  loadDocs()}
+boot();
+</script>
+</body>
+</html>
