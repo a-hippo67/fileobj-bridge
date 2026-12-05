@@ -39,10 +39,9 @@ class TestToolTree(unittest.TestCase):
         for key in keys:
             self.assertIn(key, self.win.FACTORIES, "缺工厂：%s" % key)
         for key in keys:
-            win = self.win.open_tool(key)
-            self.assertIsNotNone(win, "打不开：%s" % key)
-        for win in list(self.win.tool_windows):
-            win.close()
+            page = self.win.open_tool(key)
+            self.assertIsNotNone(page, "打不开：%s" % key)
+        self.assertIs(self.win.stack.currentWidget(), self.win.pages[keys[-1]])
 
     def test_image_formats_and_office_split(self):
         keys = {i["key"] for i in flatten_tools()}

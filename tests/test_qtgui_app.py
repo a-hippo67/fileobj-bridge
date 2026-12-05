@@ -50,17 +50,24 @@ class TestMainWindow(unittest.TestCase):
         self.win.show_page("md")
         self.assertIs(self.win.stack.currentWidget(), self.win.pages["md"])
         self.win.show_home()
-        self.assertIs(self.win.stack.currentWidget(), self.win.home)
+        self.assertIs(self.win.stack.currentWidget(), self.win.welcome)
 
-    def test_three_level_tree_opens_window(self):
-        """点三级节点 -> 新开独立工具窗口（新实例，不是嵌入栈）。"""
-        win = self.win.open_tool("long_image")
-        self.assertIsNotNone(win)
-        self.assertTrue(win.centralWidget() is not self.win.longimage_tab)
-        self.assertIn(win, self.win.tool_windows)
-        win.close()
-        self.win._forget(win)
-        self.assertNotIn(win, self.win.tool_windows)
+    def test_split_layout_switches_page(self):
+        """左树右页：点三级节点 -> 右侧切页，不弹窗；左栏可隐藏恢复。"""
+        page = self.win.open_tool("long_image")
+        self.assertIsNotNone(page)
+        self.assertIs(self.win.stack.currentWidget(), page)
+        self.assertIs(page, self.win.pages["long_image"])
+        self.win.open_tool("filepreview")
+        self.assertIs(self.win.stack.currentWidget(), self.win.pages["filepreview"])
+        self.win.show_home()
+        self.assertIs(self.win.stack.currentWidget(), self.win.welcome)
+        self.assertTrue(self.win.tree_visible)
+        self.win.toggle_tree()
+        self.assertFalse(self.win.tree_visible)
+        self.assertFalse(self.win.splitter.widget(0).isVisible())
+        self.win.toggle_tree()
+        self.assertTrue(self.win.tree_visible)
 
     def test_low_mem_switch(self):
         from jsontool import spill

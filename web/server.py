@@ -200,6 +200,15 @@ class Handler(BaseHTTPRequestHandler):
                 except OSError:
                     pass
                 return
+            if route == "office/merge":
+                body = self._json_body()
+                return self._json(s.office_merge(body.get("paths", []),
+                                                 body.get("out", "merged.docx"),
+                                                 mode=body.get("mode", "semantic")))
+            if route == "office/split":
+                body = self._json_body()
+                return self._json(s.office_split(body.get("path", ""),
+                                                 by=body.get("by", "auto")))
             return self._json(fail("未知 API: POST %s" % route), 404)
         except Exception as exc:
             self._json(fail(exc), 500)

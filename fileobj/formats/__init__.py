@@ -26,9 +26,40 @@ _BINARY = [
 ]
 
 import importlib as _il
+import os as _os
+import sys as _sys
+
 from ..registry import all_extensions as _all_ext  # noqa: E402
 
+
+def _extend_dir():
+    """扩展目录：环境变量优先；冻结 exe 旁的 extend/ 自动生效。"""
+    env = _os.environ.get("JSONBRIDGE_EXTEND")
+    if env:
+        return env
+    if getattr(_sys, "frozen", False):
+        cand = _os.path.join(_os.path.dirname(_sys.executable), "extend")
+        if _os.path.isdir(cand):
+            return cand
+    return None
+
+
+def _load_module(name: str):
+    """优先从 extend/ 目录加载同名 .py（可热改格式处理器），否则用打包内置。"""
+    ext = _extend_dir()
+    if ext:
+        candidate = _os.path.join(ext, name + ".py")
+        if _os.path.isfile(candidate):
+            import importlib.util as _ilu
+            spec = _ilu.spec_from_file_location(__name__ + "." + name, candidate)
+            mod = _ilu.module_from_spec(spec)
+            _il.sys.modules[spec.name] = mod
+            spec.loader.exec_module(mod)
+            return mod
+    return _il.import_module(__name__ + "." + name)
+
+
 for _name in _SEMANTIC + _BINARY:
-    _il.import_module(__name__ + "." + _name).register_format()
+    _load_module(_name).register_format()
 
 ALL_EXTENSIONS = _all_ext()

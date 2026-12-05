@@ -161,7 +161,7 @@ python -m jsontool gui-tk      # 强制老 Tkinter 界面
 扩展工具    → 预览（运行）/ 编辑 / CLI 内嵌接口 / Web 服务打开 / 通用预览 / 外接装配
 ```
 
-共 6 个一级分类、56 个三级工具，点**最末级节点**弹出独立窗口，每个窗口是独立实例，可同时开多个。工具栏的「低内存模式」开关与 CLI 的 `-M` 同源。
+共 6 个一级分类、56 个三级工具。**主窗即左右分栏**：左侧是树，右侧直接切换工具页面，不再弹独立窗口；工具栏「« 隐藏左栏」（或 Ctrl+L）可收起左栏专注当前工具。工具栏的「低内存模式」开关与 CLI 的 `-M` 同源。
 
 **3D 视频示例**：`jsontool anim3d-sample solar -o s3.json` 生成场景后，GUI「3D 视频生成」里可改物体形状（box/sphere/cylinder/cone/pyramid/torus/plane）、`move/rotate/scale/color` 动作与 `camera_move/camera_orbit` 相机运动，渲染成带旁白的 MP4 / GIF / 自包含 HTML。**2D 动画完全保留，两套互不干扰。**
 
@@ -242,10 +242,34 @@ cd ../ooxml-bridge && python tests/test_bridge.py         # 33 项
 ```
 fileobj/formats/   一格式一文件（54 个处理器 + 通用工具）
 jsontool/          链式门面 / 外接协议 / 低内存落盘 / TTS / 2D 动画 / 3D 视频 / CLI
-qtgui/             三级工具树 / 56 工具 / 独立窗口 / 深度预览编辑 / 3D 查看器 / PDF·Office 合成切割 / 笔记桥
+qtgui/             三级工具树（左树右页）/ 56 工具 / 深度预览编辑 / 3D 查看器 / PDF·Office 合成切割 / 笔记桥
 ooxml_bridge/      OOXML 语义包（docx/xlsx/pptx）
 docs/              AI 写 JSON 的分类手册
 fixtures/ samples/ 测试样本
 ```
+
+## 8. 打包发布（不需要 Python 环境）
+
+```bash
+python packaging/build_release.py            # exe + 发布目录 + zip + MSI
+python packaging/build_release.py --skip-msi # 跳过 MSI
+```
+
+`release/` 产物：
+
+```
+jsonbridge-v<ver>/
+  jsonbridge.exe      入口（PyInstaller 单文件，内含 CLI/GUI/Web 全部功能）
+  extend/             格式处理器源码（png.py / jpeg.py / docx.py …）
+  gui/                GUI 源码参考
+  web/                Web 服务源码参考
+  docs/               JSON 写法手册
+  README.md
+jsonbridge-v<ver>.zip          发布目录压缩包
+jsonbridge-<ver>-win64.msi     MSI 安装包（写注册表 Path + 开始菜单）
+```
+
+**extend/ 是活的**：exe 启动时自动加载旁边的 `extend/` 目录，同名格式处理器会覆盖内置版本——改 `extend/png.py` 立即生效，不用重新打包。MSI 由 cx_Freeze 生成（升级码固定，重复安装即升级）；带 `--add_to_path`，装完直接 `jsonbridge --help`。
+
 
 仓库地址：https://github.com/a-hippo67/hippo-jsonbridge

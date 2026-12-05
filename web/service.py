@@ -281,6 +281,28 @@ class Service:
         except Exception as exc:
             return fail(exc, text=text[:40])
 
+    # ---------------------------------------------------------- Office 合成/切割
+    def office_merge(self, paths, out_name: str, *,
+                     mode: str = "semantic") -> Dict[str, Any]:
+        try:
+            from qtgui import tools as qt_tools
+            out = os.path.join(self.out_dir, os.path.basename(out_name))
+            rep = qt_tools.office_merge([str(p) for p in paths], out, mode=mode)
+            rep["file"] = os.path.basename(rep["output"])
+            return ok(**rep)
+        except Exception as exc:
+            return fail(exc, paths=paths, mode=mode)
+
+    def office_split(self, path: str, *, by: str = "auto") -> Dict[str, Any]:
+        try:
+            from qtgui import tools as qt_tools
+            sub = os.path.join(self.out_dir, "split_%d" % int(__import__("time").time()))
+            rep = qt_tools.office_split(str(path), sub, by=by)
+            rep["files"] = [w["file"] for w in rep.get("parts", [])]
+            return ok(**rep)
+        except Exception as exc:
+            return fail(exc, path=path, by=by)
+
     # ---------------------------------------------------------- 笔记桥
     def notes(self, path: str, target: str, *, assume_yes: bool = True,
               name: Optional[str] = None) -> Dict[str, Any]:

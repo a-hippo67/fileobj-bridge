@@ -4,3 +4,6 @@ out/
 *.egg-info/
 .DS_Store
 .web-workspace/
+build/
+dist/
+release/

@@ -1972,19 +1972,47 @@ class MainWindow(QMainWindow):
         for key, (factory, title) in self.FACTORIES.items():
             content = _legacy.get(key)
             if content is None:
-                content = factory()  # 新工具：共享实例仅供旧 show_page 接口
+                content = factory()  # 新工具：共享实例
             self.pages[key] = ToolPage(title, content, self.show_home)
 
+        # 左树 + 右工具栈的分栏布局；不再弹独立窗口。
+        self.welcome = QWidget()
+        _wl = QVBoxLayout(self.welcome)
+        _wl.addStretch(2)
+        _hint = QLabel("在左侧选择一个工具 →\n\n点击「«」按钮或按 Ctrl+L 可隐藏 / 恢复左栏。")
+        _hint.setObjectName("pageTitle")
+        _hint.setAlignment(Qt.AlignCenter)
+        _wl.addWidget(_hint)
+        _wl.addStretch(3)
+
         self.stack = QStackedWidget()
-        self.home = ToolBrowser(self.open_tool)
-        self.stack.addWidget(self.home)
+        self.stack.addWidget(self.welcome)
         for page in self.pages.values():
             self.stack.addWidget(page)
-        self.setCentralWidget(self.stack)
+        self.current_page: Optional[ToolPage] = None
+
+        self.browser = ToolBrowser(self.open_tool)
+        self.home = self.browser  # 兼容旧属性名：首页即左栏树
+        self.splitter = QSplitter(Qt.Horizontal)
+        self.splitter.addWidget(self.browser)
+        self.splitter.addWidget(self.stack)
+        self.splitter.setStretchFactor(0, 0)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setSizes([320, 860])
+        self.splitter.setCollapsible(1, False)
+        self.setCentralWidget(self.splitter)
+        self.tree_visible = True
 
         bar = QToolBar("主工具栏")
         self.addToolBar(bar)
-        bar.addAction(QAction("首页", self, triggered=self.show_home))
+        act_home = QAction("首页", self, triggered=self.show_home)
+        act_home.setToolTip("回到欢迎页")
+        bar.addAction(act_home)
+        self.toggle_tree_action = QAction("« 隐藏左栏", self)
+        self.toggle_tree_action.setToolTip("隐藏 / 恢复左侧工具树（Ctrl+L）")
+        self.toggle_tree_action.setShortcut("Ctrl+L")
+        self.toggle_tree_action.triggered.connect(self.toggle_tree)
+        bar.addAction(self.toggle_tree_action)
         self.low_mem_action = QAction("低内存模式", self)
         self.low_mem_action.setCheckable(True)
         from jsontool import spill as _spill
@@ -1994,7 +2022,8 @@ class MainWindow(QMainWindow):
         bar.addAction(self.low_mem_action)
         about = QAction("关于", self)
         about.triggered.connect(lambda: QMessageBox.about(
-            self, "关于", "砚 · 文件工作台\n三级工具树：分类 → 工具组 → 具体工具（点击开独立窗口）\n"
+            self, "关于", "砚 · 文件工作台\n左树右页：分类 → 工具组 → 具体工具（右侧显示）\n"
+                          "Ctrl+L 隐藏/恢复左栏\n"
                           "基于 fileobj-bridge + ooxml-bridge + jsontool\nPySide6 · 零第三方 GUI 依赖"))
         bar.addAction(about)
 
@@ -2004,39 +2033,31 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("低内存模式：%s" % ("开（能写盘就不留内存）" if on else "关"))
 
     def open_tool(self, key: str):
-        """点三级节点：新建独立窗口显示该工具界面。返回新建的窗口。"""
-        spec = self.FACTORIES.get(key)
-        if spec is None:
+        """点三级节点：右侧切换到该工具页面（不弹窗）。返回该页面。"""
+        page = self.pages.get(key)
+        if page is None:
             QMessageBox.information(self, "提示", "未知工具：%s" % key)
             return None
-        from .toolbrowser import ToolWindow, tool_by_key
-        factory, title = spec
-        try:
-            meta = tool_by_key(key)
-            title = meta["label"]
-        except KeyError:
-            pass
-        widget = factory()
-        win = ToolWindow(title, widget, self)
-        self.tool_windows.append(win)
-        win.destroyed.connect(lambda: self._forget(win))
-        win.show()
-        return win
+        self.stack.setCurrentWidget(page)
+        self.current_page = page
+        return page
 
-    def _forget(self, win) -> None:
-        try:
-            self.tool_windows.remove(win)
-        except ValueError:
-            pass
+    def toggle_tree(self) -> None:
+        """隐藏 / 恢复左侧工具树。"""
+        self.tree_visible = not self.tree_visible
+        self.splitter.widget(0).setVisible(self.tree_visible)
+        self.toggle_tree_action.setText("« 隐藏左栏" if self.tree_visible else "» 显示左栏")
 
     def show_page(self, key: str) -> None:
-        """保留旧接口：在嵌入栈里切页（测试/外部驱动用）。"""
+        """保留旧接口：右侧切到该工具页（测试/外部驱动用）。"""
         page = self.pages.get(key)
         if page is not None:
             self.stack.setCurrentWidget(page)
+            self.current_page = page
 
     def show_home(self) -> None:
-        self.stack.setCurrentWidget(self.home)
+        self.stack.setCurrentWidget(self.welcome)
+        self.current_page = None
 
 
 def main() -> int:
