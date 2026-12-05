@@ -29,7 +29,7 @@ from fileobj.cli import main as cli_main  # noqa: E402
 from fileobj.deps import has_ooxml_bridge, has_pillow  # noqa: E402
 from fileobj.probe import sniff  # noqa: E402
 
-FIX = os.path.join(ROOT, "fixtures")
+FIX = os.path.join(HERE, "fixtures")
 
 
 def setUpModule() -> None:

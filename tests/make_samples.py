@@ -10,7 +10,7 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(os.path.dirname(HERE), "samples")
+OUT = os.path.join(HERE, "samples")
 
 # 1x1 红色 PNG
 PNG_1PX = base64.b64decode(

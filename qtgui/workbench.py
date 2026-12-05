@@ -280,7 +280,7 @@ class CliEmbed(_Base):
     def __init__(self):
         super().__init__()
         self.cmd = QLineEdit()
-        self.cmd.setPlaceholderText("例如：groups  /  to-json fixtures/sample.docx -o out.json")
+        self.cmd.setPlaceholderText("例如：groups  /  to-json tests/fixtures/sample.docx -o out.json")
         self.out = QPlainTextEdit()
         self.out.setReadOnly(True)
         self.out.setFont(QFont("Consolas", 10))

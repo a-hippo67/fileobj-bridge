@@ -14,7 +14,7 @@ from qtgui.filepreview import analyze, compose_images, render_report
 from qtgui.inspect import (detect_encoding, inspect_file, read_text_preserving,
                            write_text_preserving)
 
-FIX = os.path.join(ROOT, "fixtures")
+FIX = os.path.join(ROOT, "tests", "fixtures")
 
 
 def sections(r):

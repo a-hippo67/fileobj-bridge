@@ -34,7 +34,7 @@ from ooxml_bridge import (  # noqa: E402
 from ooxml_bridge import jsonio  # noqa: E402
 from ooxml_bridge.cli import main as cli_main  # noqa: E402
 
-SAMPLES = os.path.join(ROOT, "samples")
+SAMPLES = os.path.join(ROOT, "tests", "samples")
 
 
 def setUpModule() -> None:

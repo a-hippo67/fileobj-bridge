@@ -17,7 +17,7 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-FIX = os.path.join(ROOT, "fixtures")
+FIX = os.path.join(HERE, "fixtures")
 OOXML_SAMPLES = os.path.join(os.path.dirname(ROOT), "ooxml-bridge", "samples")
 sys.path.insert(0, ROOT)
 

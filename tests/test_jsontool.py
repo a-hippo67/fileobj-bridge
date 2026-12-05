@@ -14,8 +14,8 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-SAMPLES = os.path.join(ROOT, "samples")   # 合并后 ooxml 样例在本仓库 samples/
-FIX = os.path.join(ROOT, "fixtures")
+SAMPLES = os.path.join(ROOT, "tests", "samples")  # 合并后 ooxml 样例在 tests/samples/
+FIX = os.path.join(ROOT, "tests", "fixtures")
 OUT = os.path.join(ROOT, "out")
 
 import jsontool  # noqa: E402
@@ -38,7 +38,7 @@ class TestNamespaceLookup(unittest.TestCase):
 
     def test_namespace_path_check(self):
         with self.assertRaises(jsontool.BuildError):
-            jsontool.word.json("fixtures/solid.png")
+            jsontool.word.json("tests/fixtures/solid.png")
         with self.assertRaises(jsontool.BuildError):
             jsontool.image.tran({"kind": "text"}, "x.docx")
 

@@ -12,7 +12,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-SAMPLES = os.path.join(ROOT, "samples")
+SAMPLES = os.path.join(ROOT, "tests", "samples")
 
 from qtgui import tools  # noqa: E402
 

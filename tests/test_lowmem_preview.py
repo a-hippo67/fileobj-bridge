@@ -16,7 +16,7 @@ from fileobj.blob import equal_files, sha256, sha256_file
 from jsontool import spill
 from qtgui.filepreview import analyze, hexdump, waveform_png
 
-FIX = os.path.join(ROOT, "fixtures")
+FIX = os.path.join(ROOT, "tests", "fixtures")
 
 
 class TestLowMemory(unittest.TestCase):
@@ -63,7 +63,7 @@ class TestLowMemory(unittest.TestCase):
         self.assertGreaterEqual(rep["peak_mb"], 0.0)
 
     def test_low_mem_to_json_and_roundtrip(self):
-        src = os.path.join(ROOT, "samples", "sample.docx")
+        src = os.path.join(ROOT, "tests", "samples", "sample.docx")
         out = os.path.join(self.d, "back.json")
         rep = spill.low_mem_to_json(src, out)
         self.assertTrue(os.path.isfile(out))

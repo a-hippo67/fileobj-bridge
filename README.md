@@ -248,7 +248,7 @@ jsontool/          链式门面 / 外接协议 / 低内存落盘 / TTS / 2D 动�
 qtgui/             三级工具树（左树右页）/ 56 工具 / 深度预览编辑 / 3D 查看器 / PDF·Office 合成切割 / 笔记桥
 ooxml_bridge/      OOXML 语义包（docx/xlsx/pptx）
 docs/              AI 写 JSON 的分类手册
-fixtures/ samples/ 测试样本
+tests/           回归测试（数据样本在 tests/fixtures、tests/samples，缺失自动重建）
 ```
 
 ## 8. 打包发布（不需要 Python 环境）

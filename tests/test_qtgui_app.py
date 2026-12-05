@@ -121,7 +121,7 @@ class TestMainWindow(unittest.TestCase):
 
     # ---------------------------------------------------- 工作台新能力
     FIXTURES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                            "fixtures")
+                            "tests", "fixtures")
 
     def _load_txt(self):
         path = os.path.join(self.FIXTURES, "note.txt")

@@ -19,7 +19,7 @@ sys.path.insert(0, ROOT)
 from web.server import create_server
 from web.service import Service, default_root
 
-FIX = os.path.join(ROOT, "fixtures")
+FIX = os.path.join(ROOT, "tests", "fixtures")
 PY = sys.executable
 
 
