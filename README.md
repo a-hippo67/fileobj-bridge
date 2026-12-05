@@ -6,6 +6,27 @@
 
 ---
 
+## 0. 这个工具能做什么（能力总览）
+
+| 能力 | 做什么 | 入口 |
+|---|---|---|
+| **文件 ⇄ JSON** | 68 种扩展名双向转换，声明 byte/content/rebuilt 保真级别 | `fileobj` / `jsontool to-json|tran` |
+| **图像** | 全格式互转（png/jpg/jpeg/webp/bmp/gif/tiff/ico）、4 种压缩策略、缩放/旋转/裁切/水印/ICO/Base64、长图切分拼接、外接还原 | GUI「图片工具」|
+| **文档** | JSON ⇄ docx/xlsx/pptx（三种各自独立）、Office 合成（语义/包级）与切割（按 block/sheet/slide）、HTML/MD ⇄ docx/PDF/PNG、编码加密与文本工具 | GUI「文档工具」|
+| **PDF** | 元数据/结构、多份合并、按页/范围/N 页切割、逐页渲染图片、图片转 PDF | GUI「文档工具 → PDF 工具」|
+| **3D** | 七格式互转（obj/stl/ply/off/3mf/glb/gltf）、轨道查看器、拓扑与线框统计 | GUI「3D工具」|
+| **2D 动画** | 场景 JSON → 自包含 HTML / GIF / MP4，TTS 旁白（百度百科/乐乐课堂式） | `jsontool anim` / GUI「动画工坊（2D）」|
+| **3D 视频** | 描述物体形状/移动/相机视角与位移动 → MP4 / GIF / HTML，纯软件光栅化无需 OpenGL | `jsontool anim3d` / GUI「3D 视频生成」|
+| **笔记桥** | 华为笔记 .hinote / GoodNotes / OneNote / JSON 互转，分层特性协商（保留或舍弃逐项确认） | GUI「笔记」/ `web notes` |
+| **外接文件协议** | `{path,type,data}` 节点装配成目录/zip，`add=src-dst` 转换端口、联网下载 | `jsontool external` / `docs/sidefile.md` |
+| **深度预览/编辑** | 图像像素/直方图/主色、文本编码与回写、音频波形+频谱、视频多帧、3D 拓扑、归档条目、Office 结构、二进制熵/hex | GUI「扩展工具 → 预览/编辑」|
+| **多模式嵌合** | CLI / GUI / Web 共用同一 `Service` 门面与工作区，对象在三模式间实时互通 | `jsontool web|doc` |
+| **低内存** | 能写盘就不留内存：流式 hash + spill 落盘，CLI `-M` 与 GUI 开关同源 | `jsontool -M` |
+
+全部本地运行，不上传数据、不依赖云服务。
+
+---
+
 ## 1. 安装与运行
 
 需要 Python ≥ 3.9。项目本身不需要编译，**安装即"编译"**：
@@ -52,8 +73,10 @@ python -m jsontool tran a.json -o b.docx               # JSON -> 文件（-g wor
 python -m jsontool roundtrip a.png                     # 看 verdict / byte_identical
 python -m jsontool external scene.json -o bundle.zip   # 外接节点 -> 目录 / zip
 
-python -m jsontool anim-sample math -o scene.json      # 导出示例动画场景
+python -m jsontool anim-sample math -o scene.json      # 导出 2D 示例动画场景
 python -m jsontool anim scene.json -o demo.html --mp4 demo.mp4 --fps 24
+python -m jsontool anim3d-sample solar -o s3.json       # 导出 3D 示例（立方体/球/圆锥 + 相机绕轨）
+python -m jsontool anim3d s3.json -o s3.html --mp4 s3.mp4 --gif s3.gif --fps 12
 python -m jsontool tts "你好，这是旁白" -o voice.wav
 
 python -m jsontool groups                              # word/excel/ppt/image/audio/video/...
@@ -107,7 +130,7 @@ python -m jsontool doc export --root D:/share d0001 --output out.docx
 GUI 的「其他工具 → 多模式嵌合 → Web 工作台」面板直接调同一 `Service`（不走 HTTP），
 并可一键启动 Web 服务、打开浏览器。HTTP API 一览：`/api/health`、`/api/groups`、
 `/api/formats`、`/api/docs`、`POST /api/import`、`GET|PUT|DELETE /api/doc/<id>`、
-`POST /api/doc/<id>/export|external|anim|preview`、`POST /api/roundtrip|tts|notes`、
+`POST /api/doc/<id>/export|external|anim|anim3d|preview`、`POST /api/roundtrip|tts|notes`、
 `GET /api/file/<名>`。
 
 ---
@@ -123,19 +146,24 @@ python -m jsontool gui-tk      # 强制老 Tkinter 界面
 首页是**三级工具树**：
 
 ```
-图片工具    → 图片转换 → jpg↔png / 缩放尺寸
-            → 图片压缩 → 按目标体积压缩
+图片工具    → 图片转换 → 任意互转 / →PNG / →JPG / →JPEG / →WebP / →BMP / →GIF / →TIFF / →ICO
+            → 图片压缩 → 按体积 / 按质量 / WebP 高压缩 / PNG 减色
             → 图片还原 → Base64 / 外接文件 → 图片
             → 长图片工具 → 竖切分 / 拼接
-文档工具    → json和office → JSON 工作台 / JSON→Office / Office→JSON
+            → 图片百宝箱 → 缩放 / 旋转镜像 / 裁切 / 水印 / ICO / Base64
+文档工具    → JSON 与 Office 转换 → JSON 工作台 / JSON→DOCX|XLSX|PPTX / DOCX|XLSX|PPTX→JSON
+            → Office 合成与切割 → 三种各自独立（串接 blocks/sheets/slides / 按页拆）
+            → PDF 工具 → 元数据 / 合并 / 切割 / 转图片 / 图片转 PDF
             → html工具 / md工具 / 文本与编码
 3D工具      → 3D查看 / 3D转换（7 格式互转）
-视频音频工具 → 动画工坊 / 音频视频预览
-其他工具    → 文件预览器 / 外接文件装配
-            → 多模式嵌合 → Web 工作台 / 共享区
+视频音频工具 → 动画工坊（2D）/ 3D 视频生成 / 音频视频预览
+笔记        → 笔记探测摘要 / 笔记格式互转（hinote/goodnotes/one/json）
+扩展工具    → 预览（运行）/ 编辑 / CLI 内嵌接口 / Web 服务打开 / 通用预览 / 外接装配
 ```
 
-点**最末级节点**弹出独立窗口显示具体工具界面，每个窗口是独立实例，可同时开多个。工具栏的「低内存模式」开关与 CLI 的 `-M` 是同一个开关，对两套界面都生效。
+共 6 个一级分类、56 个三级工具，点**最末级节点**弹出独立窗口，每个窗口是独立实例，可同时开多个。工具栏的「低内存模式」开关与 CLI 的 `-M` 同源。
+
+**3D 视频示例**：`jsontool anim3d-sample solar -o s3.json` 生成场景后，GUI「3D 视频生成」里可改物体形状（box/sphere/cylinder/cone/pyramid/torus/plane）、`move/rotate/scale/color` 动作与 `camera_move/camera_orbit` 相机运动，渲染成带旁白的 MP4 / GIF / 自包含 HTML。**2D 动画完全保留，两套互不干扰。**
 
 **预览与编辑**：通用预览器覆盖图像（像素）、文本（可编辑回写）、音频（WAV 波形）、视频（首帧）、3D（顶点/面统计）、归档（条目表）、Office（结构摘要）、未知二进制（hex dump）。太难的不硬做——编辑只做文本类和图形化 JSON，复杂二进制请走转换。
 
@@ -205,15 +233,16 @@ QT_QPA_PLATFORM=offscreen python tests/test_qtgui_app.py   # 25 项（无头 GUI
 python tests/test_lowmem_preview.py   # 6 项（低内存 + 预览）
 python tests/test_inspect.py          # 10 项（深度检查引擎）
 python tests/test_web.py              # 10 项（Web 工作台 + 三模式嵌合）
+python tests/test_expand.py           # 12 项（工具树/PDF/Office合成切割/笔记/3D视频/Web anim3d）
 cd ../ooxml-bridge && python tests/test_bridge.py         # 33 项
 ```
 
-合计 **206 项全绿**。56 个手工构造样本（含 UTF-16 BOM 的 reg、ID3v1.1、嵌套 docx 的 zip、多 chunk glb、手写 Ogg CRC…）逐个做 roundtrip 实测。
+合计 **241 项全绿**。56 个手工构造样本（含 UTF-16 BOM 的 reg、ID3v1.1、嵌套 docx 的 zip、多 chunk glb、手写 Ogg CRC…）逐个做 roundtrip 实测。
 
 ```
 fileobj/formats/   一格式一文件（54 个处理器 + 通用工具）
-jsontool/          链式门面 / 外接协议 / 低内存落盘 / TTS / 动画
-qtgui/             三级工具树 / 工具窗口 / 通用预览 / 3D 查看器 / 图形化 JSON
+jsontool/          链式门面 / 外接协议 / 低内存落盘 / TTS / 2D 动画 / 3D 视频 / CLI
+qtgui/             三级工具树 / 56 工具 / 独立窗口 / 深度预览编辑 / 3D 查看器 / PDF·Office 合成切割 / 笔记桥
 ooxml_bridge/      OOXML 语义包（docx/xlsx/pptx）
 docs/              AI 写 JSON 的分类手册
 fixtures/ samples/ 测试样本

@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import tools
+from . import workbench as _wb
 from .viewer3d import Viewer3D
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -582,12 +583,15 @@ class DocTools(QWidget, ReportMixin):
 # ---------------------------------------------------------------- 3. 图片转换
 
 class ImageTools(QWidget, ReportMixin):
-    def __init__(self):
+    def __init__(self, default_fmt: str = None):
         super().__init__()
         self.src = QLineEdit(); self.src.setReadOnly(True)
         self.dst = QLineEdit()
         self.fmt = QComboBox()
-        self.fmt.addItems(["png", "jpg", "webp", "bmp", "gif", "tiff"])
+        self.fmt.addItems(["png", "jpg", "jpeg", "webp", "bmp", "gif", "tiff", "ico"])
+        if default_fmt and default_fmt in [self.fmt.itemText(i)
+                                           for i in range(self.fmt.count())]:
+            self.fmt.setCurrentText(default_fmt)
         self.w = QSpinBox(); self.h = QSpinBox()
         for s in (self.w, self.h):
             s.setRange(0, 10000); s.setSuffix(" px")
@@ -651,11 +655,15 @@ class ImageTools(QWidget, ReportMixin):
 # ---------------------------------------------------------------- 4. 图片压缩
 
 class ImageCompressTools(QWidget, ReportMixin):
-    def __init__(self):
+    def __init__(self, default_fmt: str = "jpg", hint: str = None):
         super().__init__()
         self.src = QLineEdit(); self.src.setReadOnly(True)
         self.dst = QLineEdit()
         self.fmt = QComboBox(); self.fmt.addItems(["jpg", "webp", "png"])
+        if default_fmt in ["jpg", "webp", "png"]:
+            self.fmt.setCurrentText(default_fmt)
+        if hint:
+            self.hint = hint
         self.target_kb = QSpinBox(); self.target_kb.setRange(0, 102400); self.target_kb.setSuffix(" KB")
         self.target_kb.setValue(0)
         self.quality = QSpinBox(); self.quality.setRange(10, 95); self.quality.setValue(85)
@@ -676,7 +684,8 @@ class ImageCompressTools(QWidget, ReportMixin):
         form.addRow("初始质量：", self.quality)
         btn = QPushButton("压缩"); btn.clicked.connect(self.on_compress)
         form.addRow("", btn)
-        note = QLabel("JPEG/WebP 自动逐级降质到目标体积；PNG 用减色优化。")
+        note = QLabel(getattr(self, "hint", None) or
+                      "JPEG/WebP 自动逐级降质到目标体积；PNG 用减色优化。")
         note.setStyleSheet("color:#718096; font-size:11px;")
 
         lay = QVBoxLayout(self)
@@ -719,11 +728,14 @@ class ImageCompressTools(QWidget, ReportMixin):
 class JsonToOfficeTools(QWidget, ReportMixin):
     NS_MAP = {"docx": "word", "xlsx": "excel", "pptx": "ppt"}
 
-    def __init__(self):
+    def __init__(self, default_fmt: str = None, direction: str = "both"):
         super().__init__()
         self.src = QLineEdit(); self.src.setReadOnly(True)
         self.dst = QLineEdit()
         self.fmt = QComboBox(); self.fmt.addItems(["docx", "xlsx", "pptx"])
+        if default_fmt in ("docx", "xlsx", "pptx"):
+            self.fmt.setCurrentText(default_fmt)
+        self.direction = direction
         self.lowmem = QCheckBox("低内存（落盘+压缩后转换，稍慢）")
         self.report_box = self._make_report()
 
@@ -1277,11 +1289,13 @@ class ImageKit(KitBase):
 
     OPS = ["缩放", "旋转/镜像", "裁切", "文字水印", "转 ICO", "转 Base64"]
 
-    def __init__(self):
+    def __init__(self, default_op: str = None):
         super().__init__()
         self.src = QLineEdit(); self.src.setReadOnly(True)
         self.dst = QLineEdit()
         self.op = QComboBox(); self.op.addItems(self.OPS)
+        if default_op and default_op in self.OPS:
+            self.op.setCurrentText(default_op)
         self.w = QSpinBox(); self.w.setRange(0, 20000); self.w.setPrefix("宽 ")
         self.h = QSpinBox(); self.h.setRange(0, 20000); self.h.setPrefix("高 ")
         self.deg = QSpinBox(); self.deg.setRange(-360, 360); self.deg.setValue(90)
@@ -1854,11 +1868,17 @@ def _read_text(path: str) -> str:
 
 
 class MainWindow(QMainWindow):
-    # key -> (工具类名, 窗口标题)。每次开窗都新建实例，互不干扰。
+    # key -> (工厂, 窗口标题)。工厂是类或零参 lambda，每次开窗都新建实例。
     FACTORIES: Dict[str, tuple] = {
         "image_convert": (ImageTools, "图片转换"),
-        "image_resize": (ImageKit, "缩放尺寸"),
+        "image_resize": (lambda: ImageKit("缩放"), "缩放尺寸"),
         "image_compress": (ImageCompressTools, "图片压缩"),
+        "image_compress_quality": (lambda: ImageCompressTools(
+            "jpg", "固定质量 10–95，单次压缩；目标体积留 0。"), "按质量压缩"),
+        "image_compress_webp": (lambda: ImageCompressTools(
+            "webp", "WebP method=6 高压缩；可给目标体积或固定质量。"), "WebP 高压缩"),
+        "image_compress_png": (lambda: ImageCompressTools(
+            "png", "PNG 量化到 256 色 + optimize，无损减体积。"), "PNG 减色压缩"),
         "image_restore": (ImageRestoreTools, "图片还原"),
         "long_image": (LongImageTools, "长图工具"),
         "image_kit": (ImageKit, "图片百宝箱"),
@@ -1872,11 +1892,42 @@ class MainWindow(QMainWindow):
         "model": (ModelTools, "3D 查看与互转"),
         "model_convert": (ModelTools, "3D 格式互转"),
         "anim": (AnimStudio, "动画工坊"),
+        "anim3d": (_wb.Anim3DStudio, "3D 视频生成"),
         "av_preview": (FilePreviewTool, "音频视频预览"),
         "filepreview": (FilePreviewTool, "通用文件预览器"),
         "external": (ExternalTool, "外接文件装配"),
         "webmode": (WebModeTool, "Web / 多模式嵌合"),
+        "json_to_docx": (lambda: JsonToOfficeTools("docx", "forward"), "JSON → DOCX"),
+        "json_to_xlsx": (lambda: JsonToOfficeTools("xlsx", "forward"), "JSON → XLSX"),
+        "json_to_pptx": (lambda: JsonToOfficeTools("pptx", "forward"), "JSON → PPTX"),
+        "docx_to_json": (lambda: JsonToOfficeTools("docx", "backward"), "DOCX → JSON"),
+        "xlsx_to_json": (lambda: JsonToOfficeTools("xlsx", "backward"), "XLSX → JSON"),
+        "pptx_to_json": (lambda: JsonToOfficeTools("pptx", "backward"), "PPTX → JSON"),
+        "office_merge_docx": (lambda: _wb.OfficeCombiner("merge", "docx"), "DOCX 合成"),
+        "office_merge_xlsx": (lambda: _wb.OfficeCombiner("merge", "xlsx"), "XLSX 合成"),
+        "office_merge_pptx": (lambda: _wb.OfficeCombiner("merge", "pptx"), "PPTX 合成"),
+        "office_split_docx": (lambda: _wb.OfficeCombiner("split", "docx"), "DOCX 切割"),
+        "office_split_xlsx": (lambda: _wb.OfficeCombiner("split", "xlsx"), "XLSX 切割"),
+        "office_split_pptx": (lambda: _wb.OfficeCombiner("split", "pptx"), "PPTX 切割"),
+        "pdf_info": (lambda: _wb.PdfTool("info"), "PDF 元数据"),
+        "pdf_merge": (lambda: _wb.PdfTool("merge"), "PDF 合成"),
+        "pdf_split": (lambda: _wb.PdfTool("split"), "PDF 切割"),
+        "pdf_render": (lambda: _wb.PdfTool("render"), "PDF → 图片"),
+        "pdf_from_img": (lambda: _wb.PdfTool("fromimg"), "图片 → PDF"),
+        "note_info": (lambda: _wb.NoteTool("info"), "笔记摘要"),
+        "note_convert": (lambda: _wb.NoteTool("convert"), "笔记互转"),
+        "preview_run": (_wb.RunPreview, "预览（运行）"),
+        "editor": (_wb.EditorTool, "编辑"),
+        "cli_embed": (_wb.CliEmbed, "CLI 内嵌接口"),
     }
+    for _ext in ("png", "jpg", "jpeg", "webp", "bmp", "gif", "tiff", "ico"):
+        FACTORIES["image_to_%s" % _ext] = (
+            (lambda e=_ext: ImageTools(e)), "→ %s" % _ext.upper())
+    for _op in ("旋转/镜像", "裁切", "文字水印", "转 ICO", "转 Base64"):
+        FACTORIES["kit_%s" % {"旋转/镜像": "rotate", "裁切": "crop",
+                              "文字水印": "watermark", "转 ICO": "ico",
+                              "转 Base64": "base64"}[_op]] = (
+            (lambda o=_op: ImageKit(o)), _op)
 
     def __init__(self):
         super().__init__()
@@ -1918,8 +1969,11 @@ class MainWindow(QMainWindow):
             "webmode": self.webmode_tab,
         }
         self.pages: Dict[str, ToolPage] = {}
-        for key, (_cls, title) in self.FACTORIES.items():
-            self.pages[key] = ToolPage(title, _legacy[key], self.show_home)
+        for key, (factory, title) in self.FACTORIES.items():
+            content = _legacy.get(key)
+            if content is None:
+                content = factory()  # 新工具：共享实例仅供旧 show_page 接口
+            self.pages[key] = ToolPage(title, content, self.show_home)
 
         self.stack = QStackedWidget()
         self.home = ToolBrowser(self.open_tool)
@@ -1956,13 +2010,13 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "提示", "未知工具：%s" % key)
             return None
         from .toolbrowser import ToolWindow, tool_by_key
-        cls, title = spec
+        factory, title = spec
         try:
             meta = tool_by_key(key)
             title = meta["label"]
         except KeyError:
             pass
-        widget = cls()
+        widget = factory()
         win = ToolWindow(title, widget, self)
         self.tool_windows.append(win)
         win.destroyed.connect(lambda: self._forget(win))

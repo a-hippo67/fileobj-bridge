@@ -241,6 +241,36 @@ class Service:
         except Exception as exc:
             return fail(exc, id=doc_id, fmt=fmt)
 
+    def anim3d(self, doc_id: str, *, fmt: str = "html", fps: int = 12,
+               scale: float = 0.6, use_tts: bool = True) -> Dict[str, Any]:
+        """3D 场景动画 -> MP4 / GIF / HTML（与 CLI/GUI 共用同一管线）。"""
+        got = self.get(doc_id)
+        if not got["ok"]:
+            return got
+        scene = got["data"]["object"]
+        base = "anim3d_%s" % doc_id
+        try:
+            from jsontool import anim3d
+            anim3d.validate_scene(scene)
+            rep = {"scene": anim3d.scene_info(scene)}
+            if fmt in ("html", "both"):
+                rep["html"] = anim3d.anim3d_to_html(
+                    scene, os.path.join(self.out_dir, base + ".html"),
+                    fps=fps, scale=scale)
+            if fmt in ("gif", "both"):
+                rep["gif"] = anim3d.render_gif(
+                    scene, os.path.join(self.out_dir, base + ".gif"),
+                    fps=fps, scale=scale)
+            if fmt in ("mp4", "both"):
+                rep["mp4"] = anim3d.anim3d_to_mp4(
+                    scene, os.path.join(self.out_dir, base + ".mp4"),
+                    fps=max(fps, 12), scale=scale, use_tts=use_tts)
+            rep["files"] = [os.path.basename(v["dst"]) for k, v in rep.items()
+                            if isinstance(v, dict) and "dst" in v]
+            return ok(**rep)
+        except Exception as exc:
+            return fail(exc, id=doc_id, fmt=fmt)
+
     def tts(self, text: str, *, name: str = "voice.wav",
             rate: int = 0, lang: str = "zh") -> Dict[str, Any]:
         try:

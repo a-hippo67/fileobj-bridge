@@ -245,6 +245,61 @@ def cmd_anim(args) -> int:
     return code
 
 
+def cmd_anim3d_sample(args) -> int:
+    from . import anim3d
+    try:
+        scene = anim3d.sample_scene(args.name)
+    except ValueError as exc:
+        _out("失败：%s" % exc)
+        return 2
+    out = args.output or (args.name + ".anim3d.json")
+    anim3d.dumps(scene, out)
+    info = anim3d.scene_info(scene)
+    _out("已写出 %s（%d 物体 / %d 动作 / %d 形状，预计 %.1fs）"
+         % (out, info["objects"], info["actions"], len(info["shapes"]),
+            info["duration"]))
+    return 0
+
+
+def cmd_anim3d(args) -> int:
+    from . import anim3d
+    try:
+        scene = _load_json_file(args.input)
+        anim3d.validate_scene(scene)
+    except Exception as exc:
+        _out("读不了 3D 场景（%s: %s）" % (type(exc).__name__, exc))
+        return 2
+    info = anim3d.scene_info(scene)
+    _out("3D 场景：%d 物体 / %d 动作 / %d 旁白，预计 %.1fs，形状 %s"
+         % (info["objects"], info["actions"], info["narrations"],
+            info["duration"], "/".join(info["shapes"])))
+    code = 0
+    if args.gif:
+        rep = anim3d.render_gif(scene, args.gif, fps=args.fps, scale=args.scale)
+        _out("GIF  -> %s（%d 帧，%.1fKB）"
+             % (rep["dst"], rep["frames"], rep["size"] / 1024))
+    if args.mp4:
+        try:
+            rep = anim3d.anim3d_to_mp4(scene, args.mp4, fps=max(args.fps, 12),
+                                       scale=args.scale, use_tts=not args.no_tts)
+        except RuntimeError as exc:
+            _out("MP4  失败：%s" % exc)
+            code = 2
+        else:
+            _out("MP4  -> %s（%d 帧 @%dfps，%.1fs，声音=%s，%.0fKB）"
+                 % (rep["dst"], rep["frames"], rep["fps"], rep["duration"],
+                    "有" if rep["audio"] else "无", rep["size"] / 1024))
+    out_html = args.output
+    if not out_html and not args.gif and not args.mp4:
+        out_html = os.path.splitext(args.input)[0] + ".html"
+    if out_html:
+        rep = anim3d.anim3d_to_html(scene, out_html, fps=args.fps, scale=args.scale)
+        _out("HTML -> %s（%d 帧，%.0fKB，声音=%s）"
+             % (rep["dst"], rep["frames"], rep["size"] / 1024,
+                "有" if rep["audio"] else "无"))
+    return code
+
+
 def cmd_tts(args) -> int:
     from . import tts
     rep = tts.speak(args.text, args.output, rate=args.rate, lang=args.lang)
@@ -368,6 +423,21 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--scale", type=float, default=1.0, help="GIF 缩放（默认 1.0）")
     p.add_argument("--no-tts", action="store_true", help="不生成朗读（退化合成音）")
     p.set_defaults(func=cmd_anim)
+
+    p = sub.add_parser("anim3d-sample", help="导出内置 3D 示例场景（solar=几何体环绕）")
+    p.add_argument("name", nargs="?", default="solar")
+    p.add_argument("-o", "--output")
+    p.set_defaults(func=cmd_anim3d_sample)
+
+    p = sub.add_parser("anim3d", help="3D 场景 JSON -> MP4 / GIF / 自包含 HTML（形状/移动/相机）")
+    p.add_argument("input", help="3D 场景 JSON（先用 anim3d-sample 生成示例）")
+    p.add_argument("-o", "--output", help="输出 HTML 路径")
+    p.add_argument("--gif", help="同时渲染 GIF 预览（无声）")
+    p.add_argument("--mp4", help="渲染 H.264 MP4（可含 TTS 旁白）")
+    p.add_argument("--fps", type=int, default=12, help="帧率（默认 12）")
+    p.add_argument("--scale", type=float, default=0.6, help="缩放（默认 0.6）")
+    p.add_argument("--no-tts", action="store_true", help="不生成朗读")
+    p.set_defaults(func=cmd_anim3d)
 
     p = sub.add_parser("tts", help="文字朗读存 WAV（Windows SAPI5，离线）")
     p.add_argument("text")

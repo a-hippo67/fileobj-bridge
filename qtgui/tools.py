@@ -11,6 +11,7 @@ import io
 import os
 import re
 import struct
+import sys
 import zipfile
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Tuple
@@ -1578,3 +1579,284 @@ def text_replace(text: str, old: str, new: str, regex: bool = False) -> Dict[str
 def text_reverse(text: str) -> str:
     """文本反转（按字符）。"""
     return text[::-1]
+
+
+# ---------------------------------------------------------------- PDF 工具
+
+def pdf_read(path: str) -> Dict[str, Any]:
+    """PDF 元数据 + 每页尺寸 + 字体/图片统计（pypdf，纯读）。"""
+    from pypdf import PdfReader
+    reader = PdfReader(path)
+    pages = []
+    for i, page in enumerate(reader.pages):
+        box = page.mediabox
+        pages.append({"page": i + 1,
+                      "width": round(float(box.width), 2),
+                      "height": round(float(box.height), 2),
+                      "rotation": getattr(page, "rotation", 0)})
+    meta = {}
+    try:
+        meta = {k: str(v) for k, v in (reader.metadata or {}).items()
+                if v is not None}
+    except Exception:
+        pass
+    return {"pages": len(pages), "page_sizes": pages[:60],
+            "metadata": meta, "encrypted": bool(reader.is_encrypted),
+            "outline": len(reader.outline) if not reader.is_encrypted else 0,
+            "bytes": os.path.getsize(path)}
+
+
+def pdf_merge(paths: List[str], out: str) -> Dict[str, Any]:
+    """多份 PDF 按顺序合并成一份。"""
+    from pypdf import PdfWriter
+    writer = PdfWriter()
+    total = 0
+    for path in paths:
+        from pypdf import PdfReader
+        r = PdfReader(path)
+        for page in r.pages:
+            writer.add_page(page)
+            total += 1
+    parent = os.path.dirname(os.path.abspath(out))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(out, "wb") as fh:
+        writer.write(fh)
+    return {"output": os.path.abspath(out), "inputs": len(paths),
+            "pages": total, "bytes": os.path.getsize(out)}
+
+
+def pdf_split(path: str, out_dir: str, *, mode: str = "every",
+              ranges: str = "", chunk: int = 1) -> Dict[str, Any]:
+    """PDF 切割：every=每页一份 / ranges=按页码范围 / chunk=每 N 页一份。"""
+    from pypdf import PdfReader, PdfWriter
+    reader = PdfReader(path)
+    n = len(reader.pages)
+    if mode == "ranges":
+        groups = []
+        for part in ranges.replace("，", ",").split(","):
+            part = part.strip()
+            if not part:
+                continue
+            a, _, b = part.partition("-")
+            lo = int(a) - 1
+            hi = int(b) if b else lo + 1
+            groups.append((lo, hi))
+    elif mode == "chunk":
+        step = max(1, int(chunk))
+        groups = [(i, min(i + step, n)) for i in range(0, n, step)]
+    else:
+        groups = [(i, i + 1) for i in range(n)]
+    os.makedirs(out_dir, exist_ok=True)
+    stem = os.path.splitext(os.path.basename(path))[0]
+    written = []
+    for idx, (lo, hi) in enumerate(groups, 1):
+        lo, hi = max(0, lo), min(n, hi)
+        if lo >= hi:
+            continue
+        writer = PdfWriter()
+        for p in range(lo, hi):
+            writer.add_page(reader.pages[p])
+        dst = os.path.join(out_dir, "%s_%02d_%d-%d.pdf" % (stem, idx, lo + 1, hi))
+        with open(dst, "wb") as fh:
+            writer.write(fh)
+        written.append({"file": os.path.basename(dst), "pages": hi - lo,
+                        "bytes": os.path.getsize(dst)})
+    return {"output_dir": os.path.abspath(out_dir), "source_pages": n,
+            "mode": mode, "parts": written}
+
+
+def pdf_render(path: str, out_dir: str, *, fmt: str = "png",
+               dpi: int = 110, first: int = 1, last: int = 0) -> Dict[str, Any]:
+    """PDF 页 → 图片（PyMuPDF），first/last 为 1 基页码，last=0 表示末页。"""
+    import pymupdf
+    doc = pymupdf.open(path)
+    n = len(doc)
+    last = min(n, last or n)
+    os.makedirs(out_dir, exist_ok=True)
+    stem = os.path.splitext(os.path.basename(path))[0]
+    written = []
+    matrix = pymupdf.Matrix(dpi / 72.0, dpi / 72.0)
+    for p in range(max(0, first - 1), last):
+        pix = doc[p].get_pixmap(matrix=matrix, alpha=False)
+        dst = os.path.join(out_dir, "%s_p%03d.%s" % (stem, p + 1, fmt))
+        pix.save(dst)
+        written.append(os.path.basename(dst))
+    return {"output_dir": os.path.abspath(out_dir), "pages": n,
+            "rendered": written, "fmt": fmt, "dpi": dpi}
+
+
+def images_to_pdf(paths: List[str], out: str, *, page: str = "a4") -> Dict[str, Any]:
+    """多张图片 → 一份 PDF（PyMuPDF）。page=a4|fit（fit=按图片尺寸）。"""
+    import pymupdf
+    doc = pymupdf.open()
+    sizes = {"a4": (595, 842)}
+    for path in paths:
+        img = pymupdf.open(path)
+        if img.page_count < 1:
+            continue
+        w, h = (img[0].rect.width, img[0].rect.height)
+        pw, ph = sizes.get(page, (w, h))
+        pg = doc.new_page(width=pw, height=ph)
+        rect = pymupdf.Rect(0, 0, pw, ph)
+        scale = min(pw / w, ph / h)
+        rw, rh = w * scale, h * scale
+        rect = pymupdf.Rect((pw - rw) / 2, (ph - rh) / 2,
+                            (pw + rw) / 2, (ph + rh) / 2)
+        pg.insert_image(rect, filename=path)
+    parent = os.path.dirname(os.path.abspath(out))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    doc.save(out)
+    doc.close()
+    return {"output": os.path.abspath(out), "images": len(paths),
+            "pages": len(paths), "bytes": os.path.getsize(out)}
+
+
+# ---------------------------------------------------------------- Office 合成 / 切割
+
+def _ooxml_doc(path: str):
+    from ooxml_bridge.codec import open_document
+    return open_document(path)
+
+
+def office_merge(paths: List[str], out: str, *, mode: str = "semantic") -> Dict[str, Any]:
+    """把多份同类型 Office 合一份。
+
+    semantic: docx 串接 blocks、xlsx 合并 sheets、pptx 串接 slides；
+    package:  只做包级 part 并置（同名 part 后者覆盖，适合搬运资源）。
+    """
+    from ooxml_bridge import jsonio
+    if not paths:
+        raise ValueError("没有输入文件")
+    first = _ooxml_doc(paths[0]).to_dict()
+    kind = first.get("kind")
+    ext = os.path.splitext(out)[1].lower().lstrip(".")
+    if mode == "package":
+        parts = {}
+        for path in paths:
+            doc = _ooxml_doc(path)
+            data = jsonio.package_json(doc.package)
+            for spec in data.get("parts", []):
+                parts[spec["name"]] = spec
+        merged = {"schema": 1, "kind": "package", "format": ext,
+                  "defaults": {}, "overrides": {}, "parts": list(parts.values())}
+        for path in paths:
+            data = jsonio.package_json(_ooxml_doc(path).package)
+            merged["defaults"].update(data.get("defaults", {}))
+            merged["overrides"].update(data.get("overrides", {}))
+        pkg = jsonio.package_from_json(merged)
+    else:
+        key = {"word": "blocks", "sheet": "sheets", "slide": "slides"}.get(kind)
+        if not key:
+            raise ValueError("未知 Office 类型：%s" % kind)
+        items = []
+        used = set()
+        for path in paths:
+            data = _ooxml_doc(path).to_dict()
+            for item in data.get(key, []):
+                row = dict(item)
+                if key == "sheets":
+                    name = row.get("name") or "Sheet"
+                    base = name
+                    i = 2
+                    while name in used:
+                        name = "%s_%d" % (base, i)
+                        i += 1
+                    row["name"] = name
+                    used.add(name)
+                if key in ("sheets", "slides"):
+                    row["index"] = len(items)
+                items.append(row)
+        first[key] = items
+        from ooxml_bridge.docgen import build_from_semantic
+        pkg = build_from_semantic(first)
+    parent = os.path.dirname(os.path.abspath(out))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    pkg.save(out)
+    return {"output": os.path.abspath(out), "inputs": len(paths),
+            "kind": kind, "mode": mode, "bytes": os.path.getsize(out),
+            "parts": len(pkg.parts)}
+
+
+def office_split(path: str, out_dir: str, *, by: str = "auto") -> Dict[str, Any]:
+    """Office 切割：docx 按 blocks 分段 / xlsx 按 sheet / pptx 按 slide。
+
+    by=int N 时表示每段最多 N 个 block（仅 docx）；sheet/slide 永远一份一个。
+    """
+    from ooxml_bridge.docgen import build_from_semantic
+    doc = _ooxml_doc(path)
+    data = doc.to_dict()
+    kind = data.get("kind")
+    ext = data.get("format") or os.path.splitext(path)[1].lower().lstrip(".")
+    stem = os.path.splitext(os.path.basename(path))[0]
+    os.makedirs(out_dir, exist_ok=True)
+    written = []
+    if kind == "sheet":
+        groups = [[s] for s in data.get("sheets", [])]
+        unit = "sheet"
+    elif kind == "slide":
+        groups = [[s] for s in data.get("slides", [])]
+        unit = "slide"
+    elif kind == "word":
+        blocks = data.get("blocks", [])
+        try:
+            step = max(1, int(by))
+        except (TypeError, ValueError):
+            step = 1
+        groups = [blocks[i:i + step] for i in range(0, len(blocks), step)]
+        unit = "blocks"
+    else:
+        raise ValueError("未知 Office 类型：%s" % kind)
+    for idx, group in enumerate(groups, 1):
+        part = dict(data)
+        if kind == "sheet":
+            part["sheets"] = [dict(group[0], index=0)]
+        elif kind == "slide":
+            part["slides"] = [dict(group[0], index=0)]
+        else:
+            part["blocks"] = group
+        pkg = build_from_semantic(part)
+        dst = os.path.join(out_dir, "%s_%02d.%s" % (stem, idx, ext))
+        pkg.save(dst)
+        written.append({"file": os.path.basename(dst), "unit": unit,
+                        "count": len(group), "bytes": os.path.getsize(dst)})
+    return {"output_dir": os.path.abspath(out_dir), "kind": kind,
+            "by": by, "parts": written}
+
+
+# ---------------------------------------------------------------- 笔记桥
+
+def _nb_module():
+    """按需注入 note-encode 目录（notesbridge 在项目根的兄弟包）。"""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sibling = os.path.join(os.path.dirname(root), "note-encode")
+    if os.path.isdir(sibling) and sibling not in sys.path:
+        sys.path.insert(0, sibling)
+    from notesbridge import convert
+    return convert, root
+
+
+def notes_read(path: str) -> Dict[str, Any]:
+    """笔记文件 -> 统一模型摘要（不转换）。"""
+    nb, _ = _nb_module()
+    from notesbridge import model
+    data = nb.read_any(path)
+    return {"source": nb.detect(path), "title": data.get("title"),
+            "pages": len(data.get("pages", [])),
+            "elements": sum(len(p.get("elements", [])) for p in data.get("pages", [])),
+            "assets": sorted(data.get("assets", {})),
+            "layers": len(data.get("layers", [])),
+            "features": sorted(model.features_in_use(data))}
+
+
+def notes_convert(path: str, target: str, out: str, *,
+                  assume_yes: bool = True) -> Dict[str, Any]:
+    """笔记格式互转。target ∈ hinote/goodnotes/one/json。"""
+    nb, _ = _nb_module()
+    data = nb.read_any(path)
+    rep = nb.convert(data, target, out, assume_yes=assume_yes)
+    rep["output"] = os.path.abspath(out)
+    rep["bytes"] = os.path.getsize(out)
+    return rep

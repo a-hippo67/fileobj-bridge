@@ -165,6 +165,12 @@ class Handler(BaseHTTPRequestHandler):
                 doc_id = route[4:-9]
                 return self._json(s.external(doc_id, q.get("target", "bundle.zip"),
                                              no_net=q.get("no_net") == "1"))
+            if route.startswith("doc/") and route.endswith("/anim3d"):
+                doc_id = route[4:-7]
+                return self._json(s.anim3d(doc_id, fmt=q.get("fmt", "html"),
+                                           fps=int(q.get("fps", "12")),
+                                           scale=float(q.get("scale", "0.6")),
+                                           use_tts=q.get("tts", "1") != "0"))
             if route.startswith("doc/") and route.endswith("/anim"):
                 doc_id = route[4:-5]
                 return self._json(s.anim(doc_id, fmt=q.get("fmt", "html"),
