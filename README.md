@@ -127,8 +127,9 @@ python -m jsontool doc get    --root D:/share d0001               # 读回（可
 python -m jsontool doc export --root D:/share d0001 --output out.docx
 ```
 
-GUI 的「其他工具 → 多模式嵌合 → Web 工作台」面板直接调同一 `Service`（不走 HTTP），
-并可一键启动 Web 服务、打开浏览器。HTTP API 一览：`/api/health`、`/api/groups`、
+GUI 的「扩展工具 → Web 服务控制台」面板直接调同一 `Service`（不走 HTTP），并可在
+**进程内**启动 / 停止 Web 服务：监听地址可选「仅本机 127.0.0.1」或「局域网 0.0.0.0」
+（局域网模式手机 / 平板可直接访问，报告栏会显示实际局域网 IP）。HTTP API 一览：`/api/health`、`/api/groups`、
 `/api/formats`、`/api/docs`、`POST /api/import`、`GET|PUT|DELETE /api/doc/<id>`、
 `POST /api/doc/<id>/export|external|anim|anim3d|preview`、`POST /api/roundtrip|tts|notes`、
 `GET /api/file/<名>`。
@@ -143,7 +144,7 @@ python -m jsontool gui         # 同上，缺 PySide6 时回退 Tkinter
 python -m jsontool gui-tk      # 强制老 Tkinter 界面
 ```
 
-首页是**三级工具树**：
+左栏是**三级工具树**：
 
 ```
 图片工具    → 图片转换 → 任意互转 / →PNG / →JPG / →JPEG / →WebP / →BMP / →GIF / →TIFF / →ICO
@@ -158,10 +159,12 @@ python -m jsontool gui-tk      # 强制老 Tkinter 界面
 3D工具      → 3D查看 / 3D转换（7 格式互转）
 视频音频工具 → 动画工坊（2D）/ 3D 视频生成 / 音频视频预览
 笔记        → 笔记探测摘要 / 笔记格式互转（hinote/goodnotes/one/json）
-扩展工具    → 预览（运行）/ 编辑 / CLI 内嵌接口 / Web 服务打开 / 通用预览 / 外接装配
+扩展工具    → 预览（运行）/ 编辑 / CLI 内嵌接口 / Web 服务控制台 / 通用预览 / 外接装配
 ```
 
-共 6 个一级分类、56 个三级工具。**主窗即左右分栏**：左侧是树，右侧直接切换工具页面，不再弹独立窗口；工具栏「« 隐藏左栏」（或 Ctrl+L）可收起左栏专注当前工具。工具栏的「低内存模式」开关与 CLI 的 `-M` 同源。
+共 6 个一级分类、56 个三级工具。**主窗即左右分栏，没有介绍页**：启动直接进工具页；左侧是树，右侧直接切换工具页面，不弹独立窗口。左栏宽度用分隔条随意拖，窗口大小 / 左栏宽度 / 左栏是否收起都会跨会话记住；工具栏「« 隐藏左栏」（或 Ctrl+L）可收起左栏专注当前工具。工具栏的「低内存模式」开关与 CLI 的 `-M` 同源。
+
+**CLI 内嵌接口**：扩展工具 →「CLI 内嵌接口」可直接在 GUI 里跑任意 `jsontool` 子命令并捕获输出——不用开终端。
 
 **3D 视频示例**：`jsontool anim3d-sample solar -o s3.json` 生成场景后，GUI「3D 视频生成」里可改物体形状（box/sphere/cylinder/cone/pyramid/torus/plane）、`move/rotate/scale/color` 动作与 `camera_move/camera_orbit` 相机运动，渲染成带旁白的 MP4 / GIF / 自包含 HTML。**2D 动画完全保留，两套互不干扰。**
 
@@ -259,7 +262,8 @@ python packaging/build_release.py --skip-msi # 跳过 MSI
 
 ```
 jsonbridge-v<ver>/
-  jsonbridge.exe      入口（PyInstaller 单文件，内含 CLI/GUI/Web 全部功能）
+  jsonbridge.exe      入口（PyInstaller 单文件）。**双击直接开图形界面**；带参数即 CLI
+                      （jsonbridge to-json xxx.png / jsonbridge web …），一文件两用
   extend/             格式处理器源码（png.py / jpeg.py / docx.py …）
   gui/                GUI 源码参考
   web/                Web 服务源码参考

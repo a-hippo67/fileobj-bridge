@@ -83,7 +83,7 @@ _EXTENSIONS = [
     ("preview_run", "预览（运行）", "HTML 内置浏览器渲染，其他文件分析并显示"),
     ("editor", "编辑", "文本 / JSON 编辑，保存保留原编码"),
     ("cli_embed", "CLI 内嵌接口", "在 GUI 里直接跑 jsontool 子命令，捕获输出"),
-    ("webmode", "Web 服务打开", "启动本地 Web 工作台并在浏览器打开"),
+    ("webmode", "Web 服务控制台", "进程内启动/停止 Web 工作台，可选仅本机或局域网监听"),
     ("filepreview", "通用文件预览器", "图像/文本/音频/视频/3D/归档/二进制 hex 深度分析"),
     ("external", "外接节点装配", "path/type/data 节点 → 目录或 zip"),
 ]

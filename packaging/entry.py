@@ -1,9 +1,10 @@
-"""jsonbridge.exe 入口（PyInstaller）。
+"""jsonbridge.exe 入口（PyInstaller / cx_Freeze 共用）。
 
 职责：
 1. 冻结环境下把 exe 旁的 extend/ 注册为扩展目录（fileobj.formats 会优先从这里
    加载格式处理器，改 .py 即改行为，不用重新打包）。
-2. 透传命令行参数给 jsontool.cli.main（CLI/GUI/Web 共用同一入口）。
+2. 无参数 → 直接启动图形界面（左树右页 + 内嵌 CLI + Web 服务控制台）。
+3. 带参数 → 透传给 jsontool.cli.main（CLI 共用同一入口）。
 """
 import os
 import sys
@@ -22,7 +23,9 @@ if getattr(sys, "frozen", False):
             os.environ.setdefault("IMAGEIO_FFMPEG_EXE", cand)
             break
 
-from jsontool.cli import main  # noqa: E402
-
 if __name__ == "__main__":
+    if len(sys.argv) == 1:
+        from qtgui.app import main as gui_main  # noqa: E402
+        sys.exit(gui_main())
+    from jsontool.cli import main  # noqa: E402
     sys.exit(main())

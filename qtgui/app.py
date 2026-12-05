@@ -1,6 +1,5 @@
-"""PySide6 文件工作台：三级工具树 + 独立工具窗口。
-
-首页是三级工具树（分类 → 工具组 → 具体工具），点最末级节点弹出独立窗口显示工具界面。
+"""PySide6 文件工作台：左树右页（分类 → 工具组 → 具体工具），点末级节点右侧切页。
+左栏可拖宽、可隐藏（Ctrl+L）；布局大小跨会话记忆。
 工具栏『低内存模式』开关：能写盘就不留内存，牺牲速度换更低峰值（jsontool.spill）。
 
 启动：python -m qtgui  或  python -m jsontool qt
@@ -1749,8 +1748,16 @@ class WebModeTool(QWidget, ReportMixin):
         b_export.clicked.connect(self.on_export)
         b_preview = QPushButton("深度预览")
         b_preview.clicked.connect(self.on_preview)
-        b_web = QPushButton("启动 Web 工作台")
+        self.host_combo = QComboBox()
+        self.host_combo.addItems(["仅本机 (127.0.0.1)", "局域网 (0.0.0.0)"])
+        self.port_spin = QSpinBox()
+        self.port_spin.setRange(1024, 65535)
+        self.port_spin.setValue(8050)
+        b_web = QPushButton("启动 Web 服务")
         b_web.clicked.connect(self.on_web)
+        self.b_stop = QPushButton("停止服务")
+        self.b_stop.clicked.connect(self.on_web_stop)
+        self.b_stop.setEnabled(False)
         b_open = QPushButton("浏览器打开")
         b_open.clicked.connect(self.on_open_browser)
         self.doc_list.itemClicked.connect(self.on_pick)
@@ -1759,8 +1766,16 @@ class WebModeTool(QWidget, ReportMixin):
         root_row.addWidget(self.root_edit, 1)
         root_row.addWidget(b_root)
         btn_row = QHBoxLayout()
-        for b in (b_refresh, b_new, b_save, b_del, b_export, b_preview, b_web, b_open):
-            btn_row.addWidget(b)
+        for w in (b_refresh, b_new, b_save, b_del, b_export, b_preview):
+            btn_row.addWidget(w)
+        btn_row.addWidget(self.host_combo)
+        btn_row.addWidget(QLabel("端口"))
+        btn_row.addWidget(self.port_spin)
+        btn_row.addWidget(b_web)
+        btn_row.addWidget(self.b_stop)
+        btn_row.addWidget(b_open)
+        self.httpd = None
+        self._web_thread = None
         split = QSplitter(Qt.Horizontal)
         split.addWidget(self.doc_list)
         split.addWidget(self.json_edit)
@@ -1845,17 +1860,57 @@ class WebModeTool(QWidget, ReportMixin):
                      rep["data"]["report"] if rep["ok"] else str(rep["error"]))
 
     def on_web(self):
-        from web.service import default_root
-        import subprocess
-        import sys as _sys
-        subprocess.Popen([_sys.executable, "-m", "jsontool", "web",
-                          "--root", self.svc.root, "--port", "8050"])
-        self._report(self.report_box, "Web 服务已启动: http://127.0.0.1:8050/（共享 %s）"
-                     % self.svc.root)
+        """进程内启动 Web 服务（同一线程模型，冻结 exe 下也能跑）。"""
+        if self.httpd is not None:
+            self._report(self.report_box, "服务已在运行，先停止再改监听地址。")
+            return
+        from web.server import create_server
+        host = "127.0.0.1" if self.host_combo.currentIndex() == 0 else "0.0.0.0"
+        port = self.port_spin.value()
+        try:
+            self.httpd = create_server(host, port, self.svc.root)
+        except OSError as exc:
+            self._report(self.report_box, "启动失败: %s（端口 %d 被占用？）" % (exc, port))
+            return
+        import threading
+        self._web_thread = threading.Thread(
+            target=self.httpd.serve_forever, daemon=True, name="jsonbridge-web")
+        self._web_thread.start()
+        self.b_stop.setEnabled(True)
+        url_host = "127.0.0.1" if host == "127.0.0.1" else _lan_ip()
+        self._report(self.report_box,
+                     "Web 服务已启动: http://%s:%d/（监听 %s，共享 %s）"
+                     % (url_host, port, host, self.svc.root))
+
+    def on_web_stop(self):
+        if self.httpd is None:
+            return
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        if self._web_thread is not None:
+            self._web_thread.join(timeout=5)
+        self.httpd = self._web_thread = None
+        self.b_stop.setEnabled(False)
+        self._report(self.report_box, "Web 服务已停止。")
 
     def on_open_browser(self):
         import webbrowser
-        webbrowser.open("http://127.0.0.1:8050/")
+        port = self.port_spin.value()
+        host = "127.0.0.1" if self.host_combo.currentIndex() == 0 else _lan_ip()
+        webbrowser.open("http://%s:%d/" % (host, port))
+
+
+def _lan_ip() -> str:
+    """探测本机局域网 IP（UDP connect 不发包，只查路由）。"""
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("223.5.5.5", 80))
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
 
 
 def _read_text(path: str) -> str:
@@ -1975,38 +2030,30 @@ class MainWindow(QMainWindow):
                 content = factory()  # 新工具：共享实例
             self.pages[key] = ToolPage(title, content, self.show_home)
 
-        # 左树 + 右工具栈的分栏布局；不再弹独立窗口。
-        self.welcome = QWidget()
-        _wl = QVBoxLayout(self.welcome)
-        _wl.addStretch(2)
-        _hint = QLabel("在左侧选择一个工具 →\n\n点击「«」按钮或按 Ctrl+L 可隐藏 / 恢复左栏。")
-        _hint.setObjectName("pageTitle")
-        _hint.setAlignment(Qt.AlignCenter)
-        _wl.addWidget(_hint)
-        _wl.addStretch(3)
-
+        # 左树 + 右工具栈的分栏布局；没有介绍页，启动即工具页。
         self.stack = QStackedWidget()
-        self.stack.addWidget(self.welcome)
         for page in self.pages.values():
             self.stack.addWidget(page)
         self.current_page: Optional[ToolPage] = None
 
         self.browser = ToolBrowser(self.open_tool)
         self.home = self.browser  # 兼容旧属性名：首页即左栏树
+        self.browser.setMinimumWidth(200)
         self.splitter = QSplitter(Qt.Horizontal)
         self.splitter.addWidget(self.browser)
         self.splitter.addWidget(self.stack)
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
-        self.splitter.setSizes([320, 860])
         self.splitter.setCollapsible(1, False)
+        self.splitter.setChildrenCollapsible(False)
         self.setCentralWidget(self.splitter)
         self.tree_visible = True
+        self._restore_layout()
 
         bar = QToolBar("主工具栏")
         self.addToolBar(bar)
-        act_home = QAction("首页", self, triggered=self.show_home)
-        act_home.setToolTip("回到欢迎页")
+        act_home = QAction("JSON 工作台", self, triggered=self.show_home)
+        act_home.setToolTip("回到默认工具页（JSON 工作台）")
         bar.addAction(act_home)
         self.toggle_tree_action = QAction("« 隐藏左栏", self)
         self.toggle_tree_action.setToolTip("隐藏 / 恢复左侧工具树（Ctrl+L）")
@@ -2032,6 +2079,34 @@ class MainWindow(QMainWindow):
         _spill.set_low_mem(on)
         self.statusBar().showMessage("低内存模式：%s" % ("开（能写盘就不留内存）" if on else "关"))
 
+    # ---------------------------------------------------------- 布局记忆
+    DEFAULT_PAGE = "json"
+
+    def _restore_layout(self) -> None:
+        """恢复上次窗口大小 / 左栏宽度 / 左栏隐藏状态。"""
+        from PySide6.QtCore import QSettings
+        st = QSettings("Yan", "jsonbridge")
+        geo = st.value("win/geometry")
+        if geo is not None:
+            self.restoreGeometry(geo)
+        sizes = st.value("splitter/sizes")
+        if sizes:
+            try:
+                self.splitter.setSizes([int(x) for x in sizes])
+            except (TypeError, ValueError):
+                pass
+        if st.value("tree/hidden") in (True, "true", "1"):
+            self.tree_visible = True  # toggle_tree 会翻转
+            self.toggle_tree()
+
+    def closeEvent(self, ev) -> None:  # noqa: N802
+        from PySide6.QtCore import QSettings
+        st = QSettings("Yan", "jsonbridge")
+        st.setValue("win/geometry", self.saveGeometry())
+        st.setValue("splitter/sizes", [int(x) for x in self.splitter.sizes()])
+        st.setValue("tree/hidden", not self.tree_visible)
+        super().closeEvent(ev)
+
     def open_tool(self, key: str):
         """点三级节点：右侧切换到该工具页面（不弹窗）。返回该页面。"""
         page = self.pages.get(key)
@@ -2056,8 +2131,10 @@ class MainWindow(QMainWindow):
             self.current_page = page
 
     def show_home(self) -> None:
-        self.stack.setCurrentWidget(self.welcome)
-        self.current_page = None
+        page = self.pages.get(self.DEFAULT_PAGE)
+        if page is not None:
+            self.stack.setCurrentWidget(page)
+            self.current_page = page
 
 
 def main() -> int:

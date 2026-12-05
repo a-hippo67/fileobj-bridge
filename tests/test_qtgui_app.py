@@ -50,7 +50,7 @@ class TestMainWindow(unittest.TestCase):
         self.win.show_page("md")
         self.assertIs(self.win.stack.currentWidget(), self.win.pages["md"])
         self.win.show_home()
-        self.assertIs(self.win.stack.currentWidget(), self.win.welcome)
+        self.assertIs(self.win.stack.currentWidget(), self.win.pages["json"])
 
     def test_split_layout_switches_page(self):
         """左树右页：点三级节点 -> 右侧切页，不弹窗；左栏可隐藏恢复。"""
@@ -61,13 +61,36 @@ class TestMainWindow(unittest.TestCase):
         self.win.open_tool("filepreview")
         self.assertIs(self.win.stack.currentWidget(), self.win.pages["filepreview"])
         self.win.show_home()
-        self.assertIs(self.win.stack.currentWidget(), self.win.welcome)
+        self.assertIs(self.win.stack.currentWidget(), self.win.pages["json"])
         self.assertTrue(self.win.tree_visible)
         self.win.toggle_tree()
         self.assertFalse(self.win.tree_visible)
         self.assertFalse(self.win.splitter.widget(0).isVisible())
         self.win.toggle_tree()
         self.assertTrue(self.win.tree_visible)
+
+    def test_web_service_start_stop(self):
+        """WebModeTool 进程内服务：真监听、真 HTTP 响应、真停止。"""
+        import socket as _socket
+        import urllib.request
+        tab = self.win.webmode_tab
+        with _socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            free_port = probe.getsockname()[1]
+        tab.host_combo.setCurrentIndex(0)  # 仅本机
+        tab.port_spin.setValue(free_port)
+        tab.on_web()
+        self.assertIsNotNone(tab.httpd)
+        try:
+            with urllib.request.urlopen(
+                    "http://127.0.0.1:%d/" % free_port, timeout=10) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertIn(b"text/html", resp.headers.get("Content-Type", "").encode())
+            self.assertIn("已启动", tab.report_box.toPlainText())
+        finally:
+            tab.on_web_stop()
+        self.assertIsNone(tab.httpd)
+        self.assertFalse(tab.b_stop.isEnabled())
 
     def test_low_mem_switch(self):
         from jsontool import spill
